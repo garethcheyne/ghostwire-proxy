@@ -16,13 +16,15 @@ same weights and thresholds — if you change one, change the other, and the mat
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_detection import AgentCapture, AgentDetection, AgentHoneytoken
@@ -36,12 +38,24 @@ KEYS = {
     "agentdef_enabled": "Detect AI-agent (ARTEX-class) traffic and record it",
     "agentdef_active_deception": "Engage confirmed agents (decoy + honeytoken + tarpit) instead of only recording",
     "agentdef_adversarial_payload": (
-        "For confirmed agents only: serve a labyrinth of linked decoy pages laced with prompt-injection "
-        "tripwires and honeytokens, to waste the agent and flag it when it obeys"
+        "For confirmed agents only: serve a labyrinth of linked decoy pages that look like a leaked "
+        "config, laced with honeytokens, to keep the agent busy and catch it replaying them"
     ),
-    "agentdef_tarpit_ms": "Delay added to a confirmed agent's responses, in ms",
+    "agentdef_tarpit_ms": "Delay added to a confirmed agent's responses, in ms (varied 0.5x to 1.5x)",
     "agentdef_suspect_score": "Score at which a client is flagged as a suspected agent",
     "agentdef_confirm_score": "Score at which a client is confirmed an agent",
+    "agentdef_autoban_enabled": "Ban a detected agent automatically once it reaches the ban score",
+    "agentdef_autoban_score": "Agent score at which auto-ban applies",
+    "agentdef_autoban_after_minutes": (
+        "Minutes to keep observing (and deceiving) a confirmed agent before banning it, so the "
+        "capture is complete first. 0 bans at once"
+    ),
+    "agentdef_autoban_action": "What a ban does: temp_block, perm_block or firewall_ban",
+    "agentdef_autoban_minutes": "How long a temp_block lasts, in minutes",
+    "agentdef_allowlist": (
+        "IPs and CIDR ranges never auto-banned (your own test runners), separated by commas or "
+        "new lines. Private and LAN addresses are never banned anyway"
+    ),
 }
 
 DEFAULTS = {
@@ -51,8 +65,50 @@ DEFAULTS = {
     "agentdef_tarpit_ms": 1500,
     "agentdef_suspect_score": 40,
     "agentdef_confirm_score": 80,
+    "agentdef_autoban_enabled": False,
+    "agentdef_autoban_score": 80,
+    "agentdef_autoban_after_minutes": 15,
+    "agentdef_autoban_action": "temp_block",
+    "agentdef_autoban_minutes": 1440,
+    "agentdef_allowlist": "",
 }
+AUTOBAN_ACTIONS = ("temp_block", "perm_block", "firewall_ban")
 REFRESH_SECONDS = 60
+
+# Unused honeytokens older than this are dropped: the Lua only watches the newest ones,
+# and an IP's set is reused for a day, so old rows only cost space.
+HONEYTOKEN_RETENTION_DAYS = 30
+ACTIVE_HONEYTOKEN_LIMIT = 2000
+
+
+def parse_allowlist(raw: str | None) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """The allowlist's entries as networks (a bare IP is a /32 or /128).
+
+    Raises ValueError naming the first entry that isn't an IP or CIDR range.
+    """
+    networks = []
+    for part in re.split(r"[\s,;]+", raw or ""):
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError as e:
+            raise ValueError(f"Not an IP address or CIDR range: {part}") from e
+    return networks
+
+
+def is_allowlisted(ip: str, raw: str | None) -> bool:
+    """Whether `ip` falls in the allowlist. Unparseable input counts as allowlisted:
+    never ban something we can't read."""
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return True
+    try:
+        networks = parse_allowlist(raw)
+    except ValueError:
+        return False
+    return any(addr.version == net.version and addr in net for net in networks)
 
 
 def is_agentdef_key(key: str) -> bool:
@@ -111,6 +167,11 @@ def _coerce(key: str, raw: str | None) -> Any:
         return default
     if isinstance(default, bool):
         return str(raw).strip().lower() in ("true", "1", "yes", "on")
+    if isinstance(default, str):
+        value = str(raw).strip()
+        if key == "agentdef_autoban_action" and value not in AUTOBAN_ACTIONS:
+            return default
+        return value
     try:
         return int(str(raw).strip())
     except (TypeError, ValueError):
@@ -155,12 +216,29 @@ def public_view(values: dict[str, Any]) -> dict[str, Any]:
     return dict(values)
 
 
+def _stored_value(key: str, value: Any) -> str:
+    """The settings-table text for a value. Raises ValueError for a value that can't be stored."""
+    default = DEFAULTS[key]
+    if isinstance(default, bool):
+        return "true" if value else "false"
+    if isinstance(default, str):
+        text = str(value or "").strip()
+        if key == "agentdef_autoban_action" and text not in AUTOBAN_ACTIONS:
+            raise ValueError(f"agentdef_autoban_action must be one of {', '.join(AUTOBAN_ACTIONS)}")
+        if key == "agentdef_allowlist":
+            # Validate, and store one entry per line in a normal form.
+            text = "\n".join(str(net) for net in parse_allowlist(text))
+        return text
+    return str(int(value))
+
+
 async def save(db: AsyncSession, changes: dict[str, Any]) -> dict[str, Any]:
-    """Persist a partial update, refresh the in-memory copy, and return the public view."""
-    for key, value in changes.items():
-        if key not in KEYS:
-            continue
-        stored = ("true" if value else "false") if isinstance(DEFAULTS[key], bool) else str(int(value))
+    """Persist a partial update, refresh the in-memory copy, and return the public view.
+
+    Raises ValueError (before writing anything) for an invalid value.
+    """
+    stored_values = {key: _stored_value(key, value) for key, value in changes.items() if key in KEYS}
+    for key, stored in stored_values.items():
         row = (await db.execute(select(Setting).where(Setting.key == key))).scalar_one_or_none()
         if row:
             row.value = stored
@@ -171,6 +249,20 @@ async def save(db: AsyncSession, changes: dict[str, Any]) -> dict[str, Any]:
 
 
 # ── Recording ───────────────────────────────────────────────────────────────────────────
+
+
+def _merged_json_list(stored: str | None, new: list[str] | None) -> str | None:
+    """A stored JSON list with `new` items appended (existing order kept, no repeats)."""
+    try:
+        items = json.loads(stored) if stored else []
+    except ValueError:
+        items = []
+    if not isinstance(items, list):
+        items = []
+    for item in new or []:
+        if item not in items:
+            items.append(item)
+    return json.dumps(items) if items else None
 
 
 async def record_detection(
@@ -197,11 +289,14 @@ async def record_detection(
 ) -> AgentDetection:
     """Upsert the per-IP profile and append a full capture of this request.
 
-    `verdict` strengthens but never weakens the stored one, and `score` keeps the max.
+    Everything on the profile strengthens and never weakens: confirmed outranks
+    suspected, the score and the counters keep their highest value, and reasons and UA
+    families accumulate. (Counters and reasons used to be overwritten by each event, so a
+    deception event carrying none reset a 9,000-request agent to 0 requests and left only
+    "labyrinth" as its reason.)
     """
     now = datetime.now(UTC)
     reasons_json = json.dumps(reasons) if reasons else None
-    families_json = json.dumps(ua_families) if ua_families else None
 
     profile = (
         await db.execute(select(AgentDetection).where(AgentDetection.client_ip == client_ip))
@@ -213,23 +308,23 @@ async def record_detection(
             verdict=verdict,
             score=score,
             reasons=reasons_json,
+            ua_families=json.dumps(ua_families) if ua_families else None,
             first_seen=now,
         )
         db.add(profile)
     else:
-        # Strengthen only: confirmed outranks suspected.
         if verdict == "confirmed" or profile.verdict != "confirmed":
             profile.verdict = verdict
-        if score > (profile.score or 0):
-            profile.score = score
-            profile.reasons = reasons_json
+        profile.score = max(score, profile.score or 0)
+        profile.reasons = _merged_json_list(profile.reasons, reasons)
+        profile.ua_families = _merged_json_list(profile.ua_families, ua_families)
 
+    if profile.verdict == "confirmed" and profile.confirmed_at is None:
+        profile.confirmed_at = now
     profile.last_seen = now
-    profile.request_count = request_count
-    profile.status_4xx_count = status_4xx_count
-    profile.distinct_paths = distinct_paths
-    if families_json:
-        profile.ua_families = families_json
+    profile.request_count = max(request_count or 0, profile.request_count or 0)
+    profile.status_4xx_count = max(status_4xx_count or 0, profile.status_4xx_count or 0)
+    profile.distinct_paths = max(distinct_paths or 0, profile.distinct_paths or 0)
     if user_agent:
         profile.user_agent = user_agent
     if host:
@@ -318,11 +413,92 @@ async def mark_honeytoken_used(
     return row
 
 
-async def active_honeytokens(db: AsyncSession, limit: int = 2000) -> list[str]:
-    """The set of unused honeytokens the Lua watches incoming requests for."""
+async def active_honeytokens(db: AsyncSession, limit: int = ACTIVE_HONEYTOKEN_LIMIT) -> list[str]:
+    """The unused honeytokens the Lua watches incoming requests for, newest first.
+
+    Newest first matters: with more rows than the limit, an unordered pick watched an
+    arbitrary 2,000 and silently ignored replays of the rest.
+    """
     rows = (
-        (await db.execute(select(AgentHoneytoken.token).where(AgentHoneytoken.used == False).limit(limit)))
+        (
+            await db.execute(
+                select(AgentHoneytoken.token)
+                .where(AgentHoneytoken.used == False)
+                .order_by(AgentHoneytoken.served_at.desc())
+                .limit(limit)
+            )
+        )
         .scalars()
         .all()
     )
     return list(rows)
+
+
+async def purge_stale_honeytokens(db: AsyncSession, days: int = HONEYTOKEN_RETENTION_DAYS) -> int:
+    """Delete unused honeytokens served more than `days` ago. Replayed ones are kept:
+    they are the evidence. Returns how many went."""
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    result = await db.execute(
+        delete(AgentHoneytoken).where(AgentHoneytoken.used == False, AgentHoneytoken.served_at < cutoff)
+    )
+    await db.commit()
+    return result.rowcount or 0
+
+
+# ── Auto-ban ─────────────────────────────────────────────────────────────────────────────
+
+
+async def maybe_autoban(db: AsyncSession, client_ip: str) -> str | None:
+    """Ban a detected agent if auto-ban is on and it has earned it. Returns the action
+    applied, or None.
+
+    It bans when all hold: auto-ban is on; the IP is public and not on the allowlist
+    (LAN clients reach the proxy as the router's address, so banning one would cut off
+    the whole LAN); its score has reached the ban score; it has been observed for the
+    observation window since it was confirmed (so deception finishes the capture first);
+    and it isn't already blocked. An agent that comes back after a temporary block runs
+    out is banned again on its next detection, since its window is long past.
+
+    The ban goes through the threat system (threat_service.apply_response), so it lands
+    on the same blocklist the proxy enforces on every host, sends the same push
+    notification, and a firewall_ban is pushed to the firewall like any other.
+    """
+    cfg = get_config()
+    if not cfg.get("agentdef_autoban_enabled"):
+        return None
+
+    from app.models.waf import ThreatActor
+    from app.services.firewall_service import is_bannable
+    from app.services.threat_service import apply_response
+
+    if not is_bannable(client_ip) or is_allowlisted(client_ip, cfg.get("agentdef_allowlist")):
+        return None
+
+    profile = (
+        await db.execute(select(AgentDetection).where(AgentDetection.client_ip == client_ip))
+    ).scalar_one_or_none()
+    if profile is None or (profile.score or 0) < int(cfg.get("agentdef_autoban_score") or 0):
+        return None
+
+    now = datetime.now(UTC)
+    observed_from = profile.confirmed_at or profile.first_seen
+    window = timedelta(minutes=int(cfg.get("agentdef_autoban_after_minutes") or 0))
+    if observed_from is not None and now - observed_from < window:
+        return None
+
+    actor = (await db.execute(select(ThreatActor).where(ThreatActor.ip_address == client_ip))).scalar_one_or_none()
+    if actor is None:
+        return None
+    if actor.current_status in ("perm_blocked", "firewall_banned"):
+        return None
+    if actor.current_status == "temp_blocked" and actor.temp_block_until and actor.temp_block_until > now:
+        return None
+
+    action = cfg.get("agentdef_autoban_action") or "temp_block"
+    if action not in AUTOBAN_ACTIONS:
+        action = "temp_block"
+    await apply_response(db, actor, action, int(cfg.get("agentdef_autoban_minutes") or 1440))
+    profile.banned_at = now
+    await db.commit()
+    logger.info("Auto-ban: %s %s (agent score %s)", action, client_ip, profile.score)
+    return action

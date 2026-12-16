@@ -198,14 +198,22 @@ function _M.check(client_ip)
                 -- Log the hit
                 log_hit(trap, client_ip)
 
-                -- Serve the fake response
+                -- A real login page or config file answers GET/HEAD/POST. Answering 200
+                -- to FOO or GARBAGE (as this used to) is the giveaway an agent spots, so
+                -- other methods get what a real server sends.
+                local method = ngx.var.request_method or ""
+                if method ~= "GET" and method ~= "HEAD" and method ~= "POST" then
+                    return ngx.exit(405)
+                end
+
+                -- Serve the fake response. No fake Server/X-Powered-By: nginx.conf
+                -- strips Server everywhere, and a lone "Apache/PHP" on trap paths of a
+                -- site that says nothing elsewhere would mark the trap.
                 local body = get_response(trap)
                 local content_type = get_content_type(trap)
 
                 ngx.status = trap.response_code or 200
                 ngx.header["Content-Type"] = content_type
-                ngx.header["Server"] = "Apache/2.4.41 (Ubuntu)"  -- Fake server header
-                ngx.header["X-Powered-By"] = "PHP/7.4.3"  -- Fake to look real
                 ngx.say(body)
                 ngx.exit(ngx.status)
                 return true

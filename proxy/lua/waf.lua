@@ -6,19 +6,9 @@ local cjson = require "cjson.safe"
 local init = require "init"
 local block_page = require "block_page"
 
--- Check if an IP is currently blocked
+-- Check if an IP is currently blocked (one hash lookup; see init.is_blocked)
 local function is_ip_blocked(client_ip)
-    local blocked = init.get_blocked_ips()
-    if not blocked then
-        return false
-    end
-
-    for _, entry in ipairs(blocked) do
-        if entry.ip == client_ip then
-            return true
-        end
-    end
-    return false
+    return init.is_blocked(client_ip)
 end
 
 -- Check request against database-loaded WAF rules

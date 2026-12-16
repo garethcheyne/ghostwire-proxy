@@ -102,6 +102,20 @@ async def fresh_cache():
 
 
 @pytest.fixture(autouse=True)
+def _reset_in_memory_state():
+    """Module-level caches that would otherwise carry one test's rows into the next:
+    the domain -> host id map (each test's hosts get new ids) and the agent-detection
+    settings (a test that switches auto-ban on must not ban IPs in later tests)."""
+    from app.services import agent_detection_service, host_lookup
+
+    host_lookup.invalidate()
+    agent_detection_service._set_current(dict(agent_detection_service.DEFAULTS))
+    yield
+    host_lookup.invalidate()
+    agent_detection_service._set_current(dict(agent_detection_service.DEFAULTS))
+
+
+@pytest.fixture(autouse=True)
 async def setup_database():
     """Create all tables before each test, drop after."""
     async with test_engine.begin() as conn:

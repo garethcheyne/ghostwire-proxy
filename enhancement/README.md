@@ -23,6 +23,7 @@ speculation. Ordered by severity/impact.
 | [11](11-backup-failure-is-silent.md) | A failing scheduled backup is silent | Medium | **Done** | "how would we know if backups stopped?" |
 | [12](12-test-suite-could-drop-the-production-database.md) | Test suite could drop the production database | **Critical** | Partial | "how did the database get purged?" |
 | [13](13-fresh-install-cannot-run-migrations.md) | A fresh install cannot run its own migrations | **High** | Not started | "would a new deployment even come up?" |
+| [14](14-admin-ui-slow-raw-log-scans.md) | Admin pages scan raw traffic logs (up to 112 s) | **High** | Not started | "the UI takes time to render" |
 
 ## Quick summary
 

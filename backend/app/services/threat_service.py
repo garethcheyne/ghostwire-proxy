@@ -5,7 +5,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import DateTime, Integer, and_, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,6 +88,21 @@ SEVERITY_SCORES = {
     "critical": 100,
 }
 
+# A threat score halves for every this-many hours an IP stays quiet. Without it the score
+# only ever grew (one test IP reached 372,950), so any threshold on it would in time catch
+# every IP that ever tripped a rule. A sustained attack still climbs, because events keep
+# arriving faster than it decays.
+SCORE_HALF_LIFE_HOURS = 24
+
+
+def decayed_score(score: int, last_seen: datetime | None, now: datetime) -> int:
+    """`score` after the decay for the time since `last_seen` (the SQL in
+    record_threat_event computes the same thing; this is its reference)."""
+    if not score or last_seen is None:
+        return score or 0
+    hours = max((now - last_seen).total_seconds(), 0) / 3600
+    return round(score * 0.5 ** (hours / SCORE_HALF_LIFE_HOURS))
+
 
 async def record_threat_event(
     db: AsyncSession,
@@ -157,6 +172,24 @@ async def record_threat_event(
     if not cc and (not existing or not existing.country_code):
         cc, cn = lookup_country(client_ip)
 
+    # The stored score decays for the time since the IP was last seen, then this event's
+    # points are added (see SCORE_HALF_LIFE_HOURS). Computed in the UPDATE from the stored
+    # columns, so concurrent events don't lose increments.
+    now_ts = literal(now, DateTime(timezone=True))
+    quiet_seconds = func.greatest(
+        func.extract("epoch", now_ts - func.coalesce(ThreatActor.last_seen, now_ts)),
+        0,
+    )
+    # Rounded, not floored: a flooring decay lost a point on every event, even ones a
+    # millisecond apart (49.999 -> 49).
+    decayed = cast(
+        func.round(
+            func.coalesce(ThreatActor.threat_score, 0)
+            * func.power(0.5, quiet_seconds / (SCORE_HALF_LIFE_HOURS * 3600.0))
+        ),
+        Integer,
+    )
+
     stmt = (
         pg_insert(ThreatActor)
         .values(
@@ -176,7 +209,7 @@ async def record_threat_event(
             index_elements=["ip_address"],
             set_={
                 "total_events": func.coalesce(ThreatActor.total_events, 0) + 1,
-                "threat_score": func.coalesce(ThreatActor.threat_score, 0) + score_delta,
+                "threat_score": decayed + score_delta,
                 "last_seen": now,
                 "updated_at": now,
                 # Only fill the country in; never overwrite one already known.
@@ -330,6 +363,10 @@ async def apply_response(
         "firewall_banned": 4,
     }
     current_level = status_levels.get(actor.current_status, 0)
+    # An expired temporary block still reads "temp_blocked". Counting it as a live block
+    # meant an IP whose block had run out could never be temporarily blocked again.
+    if actor.current_status == "temp_blocked" and actor.temp_block_until and actor.temp_block_until <= now:
+        current_level = 0
 
     if action == "warn" and current_level < 1:
         actor.current_status = "warned"

@@ -306,8 +306,15 @@ async def update_agent_detection_settings(
     current_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Save the AI-agent detection settings. They apply within a minute, without a restart."""
-    saved = await agent_detection_service.save(db, data.model_dump())
+    """Save the AI-agent detection settings. They apply within a minute, without a restart.
+
+    Only the fields sent are saved, so a client that doesn't know a newer setting (an
+    old tab, a script) can't reset it to its default.
+    """
+    try:
+        saved = await agent_detection_service.save(db, data.model_dump(exclude_unset=True))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
     db.add(
         AuditLog(
             user_id=current_user.id,

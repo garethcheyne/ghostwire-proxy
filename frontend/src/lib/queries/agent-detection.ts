@@ -19,6 +19,10 @@ export interface AgentDetection {
   country_code: string | null
   country_name: string | null
   active_deception_applied: boolean
+  /** When it was first confirmed (auto-ban's observation window starts here). */
+  confirmed_at: string | null
+  /** When auto-ban banned it. */
+  banned_at: string | null
   first_seen: string
   last_seen: string
 }
@@ -75,7 +79,16 @@ export interface AgentDetectionSettings {
   agentdef_tarpit_ms: number
   agentdef_suspect_score: number
   agentdef_confirm_score: number
+  agentdef_autoban_enabled: boolean
+  agentdef_autoban_score: number
+  agentdef_autoban_after_minutes: number
+  agentdef_autoban_action: AutobanAction
+  agentdef_autoban_minutes: number
+  /** IPs and CIDR ranges never auto-banned, one per line (the API normalises it). */
+  agentdef_allowlist: string
 }
+
+export type AutobanAction = 'temp_block' | 'perm_block' | 'firewall_ban'
 
 export function useAgentDetectionStats() {
   return useQuery<AgentDetectionStats>({

@@ -224,13 +224,25 @@ async def lifespan(app: FastAPI):
     await agent_detection_service.refresh()
 
     async def agent_detection_settings_refresh_loop():
+        passes = 0
         while True:
             try:
                 await asyncio.sleep(agent_detection_service.REFRESH_SECONDS)
                 heartbeat(job="agent-detection-settings-refresh")
                 await agent_detection_service.refresh()
+                # Once an hour: drop unused honeytokens past retention.
+                passes += 1
+                if passes % 60 == 0:
+                    from app.core.database import AsyncSessionLocal
+
+                    async with job("agent-honeytoken-purge"), AsyncSessionLocal() as session:
+                        purged = await agent_detection_service.purge_stale_honeytokens(session)
+                        if purged:
+                            logger.info("Purged %d stale agent honeytokens", purged)
             except asyncio.CancelledError:
                 break
+            except Exception as e:  # keep the loop alive; the next pass retries
+                logger.warning("Agent detection background pass failed: %s", e)
 
     agent_detection_settings_task = asyncio.create_task(agent_detection_settings_refresh_loop())
 

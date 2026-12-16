@@ -152,6 +152,9 @@ function _M.load_blocked_ips()
 
     if res.status == 200 then
         threat_cache:set("blocked_ips", res.body, _M.config.rule_reload_interval * 2)
+        -- Bumped on every load so is_blocked() knows to rebuild its per-worker set
+        -- without pulling (and re-hashing) the whole JSON on every request.
+        threat_cache:set("blocked_ips_ver", ngx.now(), _M.config.rule_reload_interval * 2)
         local ips = cjson.decode(res.body)
         ngx.log(ngx.INFO, "Loaded ", ips and #ips or 0, " blocked IPs from database")
         return true
@@ -355,6 +358,33 @@ function _M.get_waf_rules()
         ngx.log(ngx.ERR, "Failed to decode cached WAF rules JSON")
     end
     return nil
+end
+
+--- Whether an IP is on the blocklist (temp/perm blocks and firewall bans, auto-ban
+--- included). A per-worker set, rebuilt only when load_blocked_ips() stores a new
+--- list, so the check is one hash lookup however long the list grows. Checked on
+--- every host by agent_detect.access(), not only where the WAF is switched on.
+local blocked_ver, blocked_set = nil, {}
+function _M.is_blocked(ip)
+    if not ip or not threat_cache then return false end
+    local ver = threat_cache:get("blocked_ips_ver")
+    if ver == nil then
+        -- Nothing loaded (or it expired with the API down): nothing to enforce.
+        blocked_ver, blocked_set = nil, {}
+        return false
+    end
+    if ver ~= blocked_ver then
+        local set = {}
+        local json = threat_cache:get("blocked_ips")
+        local ok, list = pcall(cjson.decode, json or "[]")
+        if ok and type(list) == "table" then
+            for _, entry in ipairs(list) do
+                if type(entry) == "table" and entry.ip then set[entry.ip] = true end
+            end
+        end
+        blocked_ver, blocked_set = ver, set
+    end
+    return blocked_set[ip] == true
 end
 
 --- Get blocked IPs from shared dict.

@@ -8,14 +8,13 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.utils import generate_secure_token
 from app.models.auth_wall import AuthWall
-from app.models.proxy_host import ProxyHost
 from app.models.traffic_log import TrafficLog
 from app.schemas.auth_wall_session import (
     AuthWallConfigProvider,
@@ -106,15 +105,10 @@ async def log_traffic(
 ):
     """Receive traffic log from nginx Lua script."""
 
-    # Find proxy host by domain
-    result = await db.execute(select(ProxyHost))
-    hosts = result.scalars().all()
+    # Find proxy host by domain (cached map; this runs once per proxied request)
+    from app.services.host_lookup import host_id_for
 
-    proxy_host_id = None
-    for host in hosts:
-        if data.host in host.domain_names:
-            proxy_host_id = host.id
-            break
+    proxy_host_id = await host_id_for(db, data.host)
 
     if not proxy_host_id:
         # Unknown host, skip logging
@@ -180,9 +174,19 @@ async def log_traffic(
     )
 
     db.add(log)
-    await db.commit()
+    # A log row doesn't need to wait for the disk flush: if the server crashed in the
+    # next fraction of a second the last few rows would be lost, never corrupted. On a
+    # busy disk that wait was 1-2.5 s per row (see _async_commit).
+    await _async_commit(db)
 
     return {"status": "logged"}
+
+
+async def _async_commit(db: AsyncSession) -> None:
+    """Commit without waiting for the WAL flush (synchronous_commit off, this transaction
+    only). For high-volume log writes; never for settings or anything an admin changed."""
+    await db.execute(text("SET LOCAL synchronous_commit TO OFF"))
+    await db.commit()
 
 
 class ThreatLogRequest(BaseModel):
@@ -214,17 +218,15 @@ async def log_threat(
 
     import json
 
+    from app.services.host_lookup import host_id_for
     from app.services.threat_service import record_threat_event
 
-    # Find proxy host by domain
-    proxy_host_id = None
-    if data.host:
-        result = await db.execute(select(ProxyHost))
-        hosts = result.scalars().all()
-        for host in hosts:
-            if data.host in host.domain_names:
-                proxy_host_id = host.id
-                break
+    # One row per blocked request during an attack: don't wait for the disk flush
+    # (record_threat_event commits this same transaction; see _async_commit).
+    await db.execute(text("SET LOCAL synchronous_commit TO OFF"))
+
+    # Find proxy host by domain (cached map)
+    proxy_host_id = await host_id_for(db, data.host)
 
     headers_json = json.dumps(data.request_headers) if data.request_headers else None
 
@@ -633,7 +635,11 @@ async def log_agent_detect_event(
         country_name=data.country_name,
     )
 
-    return {"status": "recorded", "verdict": data.verdict, "ip": data.client_ip}
+    # Auto-ban (off unless switched on): after the threat event, so the IP's threat actor
+    # exists for the ban to land on. The proxy picks the ban up on its next blocklist load.
+    banned = await agent_detection_service.maybe_autoban(db, data.client_ip)
+
+    return {"status": "recorded", "verdict": data.verdict, "ip": data.client_ip, "banned": banned}
 
 
 @router.get("/rate-limits")

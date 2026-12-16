@@ -1,8 +1,9 @@
 """Pydantic schemas for AI-agent detection."""
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AgentDetectionResponse(BaseModel):
@@ -20,6 +21,8 @@ class AgentDetectionResponse(BaseModel):
     country_code: str | None
     country_name: str | None
     active_deception_applied: bool
+    confirmed_at: datetime | None = None
+    banned_at: datetime | None = None
     first_seen: datetime
     last_seen: datetime
 
@@ -84,3 +87,18 @@ class AgentDetectionSettings(BaseModel):
     agentdef_tarpit_ms: int = Field(default=1500, ge=0, le=30000)
     agentdef_suspect_score: int = Field(default=40, ge=1, le=1000)
     agentdef_confirm_score: int = Field(default=80, ge=1, le=1000)
+    agentdef_autoban_enabled: bool = False
+    agentdef_autoban_score: int = Field(default=80, ge=1, le=1000)
+    agentdef_autoban_after_minutes: int = Field(default=15, ge=0, le=10080)
+    agentdef_autoban_action: Literal["temp_block", "perm_block", "firewall_ban"] = "temp_block"
+    agentdef_autoban_minutes: int = Field(default=1440, ge=1, le=525600)
+    agentdef_allowlist: str = Field(default="", max_length=4000)
+
+    @field_validator("agentdef_allowlist")
+    @classmethod
+    def _check_allowlist(cls, value: str) -> str:
+        # Refuse a typo here rather than silently not protecting that runner.
+        from app.services.agent_detection_service import parse_allowlist
+
+        parse_allowlist(value)  # raises ValueError naming the bad entry
+        return value

@@ -6,6 +6,8 @@ import { PageHeader } from '@/components/page-header'
 import { StatCard } from '@/components/stat-card'
 import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
 import { IpAddress, CountryBadge } from '@/components/ip-address'
@@ -18,6 +20,7 @@ import {
   useAgentDetectionSettings,
   useSaveAgentDetectionSettings,
   type AgentDetectionSettings,
+  type AutobanAction,
 } from '@/lib/queries/agent-detection'
 
 function VerdictBadge({ verdict }: { verdict: string | null }) {
@@ -57,8 +60,10 @@ function SettingsCard() {
       await save.mutateAsync(current)
       setDraft(null)
       toastSuccess('Agent detection settings saved')
-    } catch {
-      toastError('Could not save settings')
+    } catch (e) {
+      // The API names the problem (e.g. an allowlist entry that isn't an IP or range).
+      const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      toastError(typeof detail === 'string' ? detail : 'Could not save settings')
     }
   }
 
@@ -103,20 +108,20 @@ function SettingsCard() {
       <div className="flex items-start justify-between gap-4 border-t border-border pt-4">
         <div>
           <h3 className="text-lg font-semibold">
-            Labyrinth &amp; prompt-injection{' '}
+            Labyrinth{' '}
             <span className="align-middle text-xs font-normal text-red-600 dark:text-red-400">confirmed only</span>
           </h3>
           <p className="text-sm text-muted-foreground">
-            Serve a confirmed agent an endless maze of linked decoy pages laced with honeytokens and
-            prompt-injection tripwires that tell it to stop. Content on our own server — nothing runs
-            on the client. Expect modest returns against current ARTEX and keep it off for normal users.
+            Serve a confirmed agent an endless maze of linked pages that look like a leaked config,
+            carrying honeytokens it is caught replaying. The pages say nothing to the agent: it is kept
+            busy, not told to stop. Content on our own server — nothing runs on the client.
           </p>
         </div>
         <Switch
           checked={current.agentdef_adversarial_payload}
           onCheckedChange={(v) => update({ agentdef_adversarial_payload: v })}
           disabled={!current.agentdef_enabled || !current.agentdef_active_deception}
-          aria-label="Enable labyrinth and prompt-injection payload"
+          aria-label="Enable the labyrinth"
         />
       </div>
 
@@ -144,6 +149,87 @@ function SettingsCard() {
             value={current.agentdef_tarpit_ms}
             onChange={(e) => update({ agentdef_tarpit_ms: Number(e.target.value) })}
           />
+        </label>
+      </div>
+
+      <div className="space-y-4 border-t border-border pt-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold">Auto-ban</h3>
+            <p className="text-sm text-muted-foreground">
+              Ban an agent once it reaches the ban score and has been watched for the observation window
+              (so deception finishes capturing it first). The ban applies on every host. LAN and private
+              addresses are never banned — LAN clients reach the proxy as your router&apos;s address.
+            </p>
+          </div>
+          <Switch
+            checked={current.agentdef_autoban_enabled}
+            onCheckedChange={(v) => update({ agentdef_autoban_enabled: v })}
+            disabled={!current.agentdef_enabled}
+            aria-label="Enable auto-ban"
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1">
+            <span className="text-sm font-medium">Ban score</span>
+            <Input
+              type="number"
+              value={current.agentdef_autoban_score}
+              onChange={(e) => update({ agentdef_autoban_score: Number(e.target.value) })}
+              disabled={!current.agentdef_autoban_enabled}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-sm font-medium">Observe first (minutes)</span>
+            <Input
+              type="number"
+              value={current.agentdef_autoban_after_minutes}
+              onChange={(e) => update({ agentdef_autoban_after_minutes: Number(e.target.value) })}
+              disabled={!current.agentdef_autoban_enabled}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-sm font-medium">Action</span>
+            <Select
+              value={current.agentdef_autoban_action}
+              onValueChange={(v) => update({ agentdef_autoban_action: v as AutobanAction })}
+              disabled={!current.agentdef_autoban_enabled}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="temp_block">Temporary block</SelectItem>
+                <SelectItem value="perm_block">Permanent block</SelectItem>
+                <SelectItem value="firewall_ban">Firewall ban</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-sm font-medium">Block length (minutes)</span>
+            <Input
+              type="number"
+              value={current.agentdef_autoban_minutes}
+              onChange={(e) => update({ agentdef_autoban_minutes: Number(e.target.value) })}
+              disabled={!current.agentdef_autoban_enabled || current.agentdef_autoban_action !== 'temp_block'}
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">Never ban (allowlist)</span>
+          <Textarea
+            rows={3}
+            placeholder={'45.79.238.217\n203.0.113.0/24'}
+            value={current.agentdef_allowlist}
+            onChange={(e) => update({ agentdef_allowlist: e.target.value })}
+            className="font-mono text-sm"
+          />
+          <span className="text-xs text-muted-foreground">
+            Your own test runners: IPs or CIDR ranges, one per line or comma-separated. They are still
+            detected and deceived, just never banned.
+          </span>
         </label>
       </div>
 
@@ -260,7 +346,19 @@ function DetectionsTable() {
                       {d.country_code && <CountryBadge code={d.country_code} name={d.country_name} />}
                     </div>
                   </td>
-                  <td className="px-4 py-3"><VerdictBadge verdict={d.verdict} /></td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <VerdictBadge verdict={d.verdict} />
+                      {d.banned_at && (
+                        <span
+                          className="rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400"
+                          title={`Auto-banned ${new Date(d.banned_at).toLocaleString()}`}
+                        >
+                          banned
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4 py-3 font-mono">{d.score}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">

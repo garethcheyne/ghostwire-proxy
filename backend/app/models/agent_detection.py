@@ -54,6 +54,10 @@ class AgentDetection(Base):
     # True once the proxy actually engaged this client (decoy/honeytoken/tarpit),
     # as opposed to only recording it.
     active_deception_applied = Column(Boolean, default=False, nullable=False)
+    # When it first reached "confirmed" (starts auto-ban's observation window), and when
+    # auto-ban banned it (the ban itself lives on the threat actor).
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    banned_at = Column(DateTime(timezone=True), nullable=True)
 
     first_seen = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     last_seen = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
@@ -109,7 +113,7 @@ class AgentHoneytoken(Base):
     kind = Column(String(40), nullable=True)  # aws_key, bearer, password, api_key, ...
 
     served_to_ip = Column(String(45), nullable=True, index=True)
-    served_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    served_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     host = Column(String(255), nullable=True)
 
     used = Column(Boolean, default=False, nullable=False, index=True)
