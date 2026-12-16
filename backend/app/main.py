@@ -217,6 +217,23 @@ async def lifespan(app: FastAPI):
 
     analytics_settings_task = asyncio.create_task(analytics_settings_refresh_loop())
 
+    # AI-agent detection settings: same pattern — held in memory for the Lua config
+    # endpoint, reloaded after every save and once a minute.
+    from app.services import agent_detection_service
+
+    await agent_detection_service.refresh()
+
+    async def agent_detection_settings_refresh_loop():
+        while True:
+            try:
+                await asyncio.sleep(agent_detection_service.REFRESH_SECONDS)
+                heartbeat(job="agent-detection-settings-refresh")
+                await agent_detection_service.refresh()
+            except asyncio.CancelledError:
+                break
+
+    agent_detection_settings_task = asyncio.create_task(agent_detection_settings_refresh_loop())
+
     # Start background metrics collection task
     from app.services.system_service import system_monitor_service
 
@@ -1036,6 +1053,7 @@ async def lifespan(app: FastAPI):
 
     # Cancel background tasks
     analytics_settings_task.cancel()
+    agent_detection_settings_task.cancel()
     metrics_task.cancel()
     backup_task.cancel()
     geoip_task.cancel()
@@ -1057,6 +1075,7 @@ async def lifespan(app: FastAPI):
         container_update_task,
         traffic_rollup_task,
         analytics_settings_task,
+        agent_detection_settings_task,
     ):
         with suppress(asyncio.CancelledError):
             await _task

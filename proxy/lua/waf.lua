@@ -206,6 +206,14 @@ function _M.access()
         end
     end
 
+    -- AI-agent active deception (global, toggled by the agentdef_* settings). Engages a
+    -- client already confirmed an agent, or one replaying a planted honeytoken, before it
+    -- reaches the real backend. A no-op unless detection AND active deception are on.
+    local agent_ok, agent_detect = pcall(require, "agent_detect")
+    if agent_ok and agent_detect then
+        agent_detect.access()  -- may serve a decoy and ngx.exit()
+    end
+
     local allowed, threat_info = _M.check_request()
 
     if not allowed then

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     access_lists,
+    agent_detection,
     alerts,
     analytics,
     api_keys,
@@ -71,6 +72,7 @@ router.include_router(backup.router, prefix="/backups", tags=["Backups"])
 router.include_router(presets.router, prefix="/presets", tags=["Security Presets"])
 router.include_router(updates.router, prefix="/updates", tags=["Updates"])
 router.include_router(honeypot.router, prefix="/honeypot", tags=["Honeypot"])
+router.include_router(agent_detection.router, prefix="/agent-detection", tags=["Agent Detection"])
 router.include_router(search.router, prefix="/search", tags=["Search"])
 router.include_router(known_ips.router, prefix="/known-ips", tags=["Known IPs"])
 router.include_router(reports.router, prefix="/reports", tags=["Reports"])

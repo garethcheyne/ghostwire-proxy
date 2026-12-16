@@ -160,3 +160,13 @@ ngx.timer.at(0, function(premature)
     -- Only a fully-drained connection is safe to reuse.
     httpc:set_keepalive(60000, 10)
 end)
+
+-- AI-agent detection (global, toggled by the agentdef_* settings). Runs in the log phase,
+-- where the response status is known, so it can score the completed request against the
+-- per-IP sliding window and record it. A no-op unless detection is on. Any error here must
+-- not affect logging, so it is pcall-guarded. The early returns above (health, ACME,
+-- trusted IPs) intentionally skip this too.
+local agent_ok, agent_detect = pcall(require, "agent_detect")
+if agent_ok and agent_detect then
+    pcall(agent_detect.log)
+end

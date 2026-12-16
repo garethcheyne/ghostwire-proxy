@@ -511,6 +511,131 @@ async def log_honeypot_hit(
     return {"status": action, "ip": data.client_ip}
 
 
+# ============================================================================
+# Agent-detection Internal Endpoints (called by Lua)
+# ============================================================================
+
+
+@router.get("/agent-detect/config")
+async def get_agent_detect_config(
+    db: AsyncSession = Depends(get_db),
+):
+    """Detection settings + the honeytokens to watch for, for the Lua detector to cache.
+
+    `config` carries the agentdef_* values (detection on/off, active deception, tarpit,
+    thresholds); `honeytokens` is the set of unused planted secrets whose replay confirms
+    an agent.
+    """
+    from app.services import agent_detection_service
+
+    config = agent_detection_service.get_config()
+    tokens = await agent_detection_service.active_honeytokens(db)
+    return {"config": config, "honeytokens": tokens}
+
+
+class AgentDetectEventRequest(BaseModel):
+    """A detection the Lua detector decided was worth recording (verdict >= suspected)."""
+
+    client_ip: str
+    verdict: str  # suspected | confirmed
+    score: int
+    reasons: list[str] = []
+    request_count: int = 0
+    status_4xx_count: int = 0
+    distinct_paths: int = 0
+    ua_families: list[str] = []
+    request_method: str | None = None
+    request_uri: str | None = None
+    query_string: str | None = None
+    request_headers: dict | None = None
+    request_body: str | None = None
+    user_agent: str | None = None
+    host: str | None = None
+    referer: str | None = None
+    country_code: str | None = None
+    country_name: str | None = None
+    # Honeytokens embedded in the deception response served for this request, if any.
+    served_honeytokens: list[dict] = []
+    # A planted honeytoken replayed in this request, if the Lua matched one.
+    used_honeytoken: str | None = None
+    active_deception_applied: bool = False
+
+
+@router.post("/agent-detect/event")
+async def log_agent_detect_event(
+    data: AgentDetectEventRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Record a detection, plus any honeytokens served or replayed, and mirror it as a threat event."""
+    from app.services import agent_detection_service
+    from app.services.threat_service import record_threat_event
+
+    if data.verdict not in ("suspected", "confirmed"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unknown verdict")
+
+    # A replayed honeytoken is near-proof: mark it and force the strongest verdict.
+    if data.used_honeytoken:
+        await agent_detection_service.mark_honeytoken_used(
+            db,
+            token=data.used_honeytoken,
+            used_from_ip=data.client_ip,
+            used_request_uri=data.request_uri,
+        )
+
+    if data.served_honeytokens:
+        await agent_detection_service.register_honeytokens(
+            db,
+            tokens=data.served_honeytokens,
+            served_to_ip=data.client_ip,
+            host=data.host,
+        )
+
+    await agent_detection_service.record_detection(
+        db,
+        client_ip=data.client_ip,
+        verdict=data.verdict,
+        score=data.score,
+        reasons=data.reasons,
+        request_count=data.request_count,
+        status_4xx_count=data.status_4xx_count,
+        distinct_paths=data.distinct_paths,
+        ua_families=data.ua_families,
+        request_method=data.request_method,
+        request_uri=data.request_uri,
+        query_string=data.query_string,
+        request_headers=data.request_headers,
+        request_body=data.request_body,
+        user_agent=data.user_agent,
+        host=data.host,
+        country_code=data.country_code,
+        country_name=data.country_name,
+        active_deception_applied=data.active_deception_applied,
+    )
+
+    # Mirror into the threat feed so agent detections show up alongside WAF/honeypot
+    # events and feed the shared threat-actor scoring.
+    import json as _json
+
+    await record_threat_event(
+        db=db,
+        client_ip=data.client_ip,
+        category="ai_agent",
+        severity="critical" if data.verdict == "confirmed" else "high",
+        action_taken="deceived" if data.active_deception_applied else "logged",
+        request_method=data.request_method,
+        request_uri=data.request_uri,
+        request_headers=_json.dumps(data.request_headers) if data.request_headers else None,
+        matched_payload=f"AI agent ({data.verdict}, score {data.score}): {', '.join(data.reasons)}",
+        user_agent=data.user_agent,
+        host=data.host,
+        country_code=data.country_code,
+        country_name=data.country_name,
+    )
+
+    return {"status": "recorded", "verdict": data.verdict, "ip": data.client_ip}
+
+
 @router.get("/rate-limits")
 async def get_rate_limit_rules(
     db: AsyncSession = Depends(get_db),

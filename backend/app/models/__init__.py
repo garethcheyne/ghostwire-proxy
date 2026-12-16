@@ -1,5 +1,6 @@
 # Import all models to ensure they're registered with SQLAlchemy
 from app.models.access_list import AccessList, AccessListEntry
+from app.models.agent_detection import AgentCapture, AgentDetection, AgentHoneytoken
 from app.models.alert import AlertChannel, AlertPreference, PushSubscription
 from app.models.analytics import AnalyticsDaily, AnalyticsGeo, AnalyticsHourly
 from app.models.api_key import ApiKey
@@ -27,6 +28,9 @@ __all__ = [
     "AbuseIPDBBlacklistEntry",
     "AccessList",
     "AccessListEntry",
+    "AgentCapture",
+    "AgentDetection",
+    "AgentHoneytoken",
     "AlertChannel",
     "AlertPreference",
     "AnalyticsDaily",

@@ -14,8 +14,9 @@ from app.models.audit_log import AuditLog
 from app.models.setting import Setting
 from app.models.user import User
 from app.schemas.access_list import _check_redirect_url
+from app.schemas.agent_detection import AgentDetectionSettings
 from app.schemas.setting import SettingResponse, SettingsBulkUpdate, SettingUpdate
-from app.services import cve_mitigation_service, ghostwire_analytics
+from app.services import agent_detection_service, cve_mitigation_service, ghostwire_analytics
 
 router = APIRouter()
 
@@ -286,6 +287,44 @@ async def check_analytics_connection(
     return await ghostwire_analytics.check_connection(data.model_dump(), stored_key=stored["ingest_key"])
 
 
+# Agent-detection settings (agentdef_*) are saved here, not through the generic /{key}
+# routes (which refuse them in _check_config_setting), so the Lua's in-memory config is
+# refreshed on save.
+@router.get("/agent-detection")
+async def get_agent_detection_settings(
+    current_user: User = Depends(get_current_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The AI-agent detection settings (detection on/off, active deception, thresholds)."""
+    return agent_detection_service.public_view(await agent_detection_service.load(db))
+
+
+@router.put("/agent-detection")
+async def update_agent_detection_settings(
+    data: AgentDetectionSettings,
+    request: Request,
+    current_user: User = Depends(get_current_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save the AI-agent detection settings. They apply within a minute, without a restart."""
+    saved = await agent_detection_service.save(db, data.model_dump())
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            email=current_user.email,
+            action="agent_detection_settings_updated",
+            ip_address=get_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            details=(
+                f"AI-agent detection {'on' if saved['agentdef_enabled'] else 'off'}, "
+                f"active deception {'on' if saved['agentdef_active_deception'] else 'off'}"
+            ),
+        )
+    )
+    await db.commit()
+    return saved
+
+
 @router.get("/{key}", response_model=SettingResponse)
 async def get_setting(
     key: str,
@@ -318,6 +357,11 @@ def _check_config_setting(key: str, value) -> None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Ghostwire Analytics settings are saved through /api/settings/analytics",
+        )
+    if agent_detection_service.is_agentdef_key(key):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="AI-agent detection settings are saved through /api/settings/agent-detection",
         )
     if cve_mitigation_service.is_mitigation_key(key):
         # A write here wouldn't regenerate the nginx config, so the switch would say one thing and nginx another.

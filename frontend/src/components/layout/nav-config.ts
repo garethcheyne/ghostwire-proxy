@@ -16,6 +16,7 @@ import {
   Info,
   Bell,
   BookOpen,
+  Bot,
 } from 'lucide-react'
 import type { NavGroup, NavItem } from '@/components/app-shell'
 
@@ -39,6 +40,7 @@ export const navigation: NavGroup[] = [
     title: 'Security',
     items: [
       { title: 'Threats', href: '/dashboard/threats', icon: AlertTriangle },
+      { title: 'AI Agents', href: '/dashboard/agent-detection', icon: Bot },
       { title: 'Rules', href: '/dashboard/rules', icon: ShieldAlert },
       { title: 'Access Control', href: '/dashboard/access-control', icon: Key },
       { title: 'Known IPs', href: '/dashboard/known-ips', icon: Tag },

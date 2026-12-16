@@ -107,10 +107,15 @@ class TestCustomLocationAccessPhase:
         assert "require('waf').access()" in body
         assert "auth_wall" not in body
 
-    def test_no_wall_no_waf_emits_no_access_phase(self):
+    def test_no_wall_no_waf_still_emits_agent_detect(self):
+        # Agent detection is global and runtime-toggled, so its access hook is emitted even
+        # when the host runs neither the WAF nor an auth wall. The WAF itself is NOT run
+        # (block_exploits is off), so only the agent-detect call appears.
         host = _host(block_exploits=False, locations=[_location()])
-        config = generate_server_block(host)
-        assert "access_by_lua" not in config
+        body = _location_body(generate_server_block(host), "/api")
+        assert "require('agent_detect').access()" in body
+        assert "require('waf').access()" not in body
+        assert "auth_wall" not in body
 
     def test_auth_portal_locations_stay_open(self):
         host = _host(auth_wall_id="wall-1", auth_wall=WALL, block_exploits=True, locations=[_location()])

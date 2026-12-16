@@ -400,19 +400,31 @@ def _generate_access_phase(host: ProxyHost, indent: str = "        ") -> list[st
     locations (/__auth/, /api/auth-portal/) and the ACME challenge are the only
     ones left without it. IP access lists and host-level limit_req sit at
     server level and are inherited by every location.
+
+    AI-agent detection is a GLOBAL, runtime-toggled feature (the agentdef_*
+    settings), so it must be able to engage on every proxied host no matter the
+    per-host WAF switch -- and the config can't know at generation time whether
+    it's on. So the agent-detect access hook is always emitted. When the host
+    runs the WAF (block_exploits), waf.access() already calls it, so it isn't
+    added a second time; otherwise it's emitted on its own. Running the WAF
+    itself stays gated on block_exploits, so a host that turned the WAF off
+    still doesn't get WAF-rule evaluation -- only the agent-detect hook, which
+    no-ops unless detection is enabled.
     """
-    if host.auth_wall_id and host.block_exploits:
-        return [
-            f"{indent}access_by_lua_block {{",
-            f"{indent}    require('auth_wall').access()",
-            f"{indent}    require('waf').access()",
-            f"{indent}}}",
-        ]
+    calls = []
     if host.auth_wall_id:
-        return [f"{indent}access_by_lua_block {{ require('auth_wall').access() }}"]
+        calls.append("require('auth_wall').access()")
     if host.block_exploits:
-        return [f"{indent}access_by_lua_block {{ require('waf').access() }}"]
-    return []
+        calls.append("require('waf').access()")  # also runs the honeypot and agent-detect
+    else:
+        calls.append("require('agent_detect').access()")
+
+    if len(calls) == 1:
+        return [f"{indent}access_by_lua_block {{ {calls[0]} }}"]
+    lines = [f"{indent}access_by_lua_block {{"]
+    lines.extend(f"{indent}    {c}" for c in calls)
+    lines.append(f"{indent}}}")
+    return lines
 
 
 def _generate_location_block(location: ProxyLocation, host: ProxyHost, indent: str = "    ") -> list[str]:

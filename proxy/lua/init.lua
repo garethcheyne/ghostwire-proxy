@@ -280,6 +280,41 @@ function _M.load_honeypot_traps()
     return false
 end
 
+--- Fetch agent-detection config + honeytokens from the backend API and cache them.
+function _M.load_agent_detect_config()
+    local http = require "resty.http"
+    local httpc = http.new()
+    httpc:set_timeout(5000)
+
+    local url = _M.config.api_url .. "/api/internal/agent-detect/config"
+    local res, err = httpc:request_uri(url, {
+        method = "GET",
+        headers = {
+            ["Content-Type"] = "application/json",
+            ["X-Internal-Auth"] = _M.config.internal_auth_token,
+        },
+    })
+
+    if not res then
+        ngx.log(ngx.ERR, "Failed to fetch agent-detect config: ", err)
+        return false
+    end
+
+    if res.status == 200 then
+        local ok, parsed = pcall(cjson.decode, res.body)
+        if not ok or not parsed then
+            ngx.log(ngx.ERR, "Failed to decode agent-detect config JSON")
+            return false
+        end
+        -- Store config and honeytokens separately so the getters stay cheap.
+        config_cache:set("agent_detect_config", cjson.encode(parsed.config or {}), _M.config.rule_reload_interval * 2)
+        config_cache:set("agent_honeytokens", cjson.encode(parsed.honeytokens or {}), _M.config.rule_reload_interval * 2)
+        return true
+    end
+
+    return false
+end
+
 --- Load all rules from the backend API. Called by worker timer.
 function _M.reload_all_rules()
     _M.load_waf_rules()
@@ -288,6 +323,7 @@ function _M.reload_all_rules()
     _M.load_rate_limit_rules()
     _M.load_trusted_ips()
     _M.load_honeypot_traps()
+    _M.load_agent_detect_config()
 end
 
 --- Does a host-scoped rule apply to the current request?
@@ -372,6 +408,28 @@ function _M.get_honeypot_traps()
         local ok, traps = pcall(cjson.decode, json)
         if ok then return traps end
         ngx.log(ngx.ERR, "Failed to decode cached honeypot traps JSON")
+    end
+    return nil
+end
+
+--- Get the agent-detection config (agentdef_* settings) from shared dict.
+function _M.get_agent_detect_config()
+    local json = config_cache and config_cache:get("agent_detect_config")
+    if json then
+        local ok, cfg = pcall(cjson.decode, json)
+        if ok then return cfg end
+        ngx.log(ngx.ERR, "Failed to decode cached agent-detect config JSON")
+    end
+    return nil
+end
+
+--- Get the active honeytokens (an array of strings) from shared dict.
+function _M.get_agent_honeytokens()
+    local json = config_cache and config_cache:get("agent_honeytokens")
+    if json then
+        local ok, tokens = pcall(cjson.decode, json)
+        if ok then return tokens end
+        ngx.log(ngx.ERR, "Failed to decode cached honeytokens JSON")
     end
     return nil
 end

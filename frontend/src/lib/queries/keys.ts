@@ -84,6 +84,18 @@ export const honeypotKeys = {
   stats: () => [...honeypotKeys.all, 'stats'] as const,
 }
 
+export const agentDetectionKeys = {
+  all: ['agent-detection'] as const,
+  stats: () => [...agentDetectionKeys.all, 'stats'] as const,
+  detections: (params: Record<string, unknown> = {}) =>
+    [...agentDetectionKeys.all, 'detections', params] as const,
+  captures: (params: Record<string, unknown> = {}) =>
+    [...agentDetectionKeys.all, 'captures', params] as const,
+  honeytokens: (params: Record<string, unknown> = {}) =>
+    [...agentDetectionKeys.all, 'honeytokens', params] as const,
+  settings: () => [...agentDetectionKeys.all, 'settings'] as const,
+}
+
 export const rateLimitKeys = {
   all: ['rate-limits'] as const,
   list: (proxyHostId?: string | null) =>
