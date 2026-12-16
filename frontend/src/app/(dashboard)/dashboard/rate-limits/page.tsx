@@ -16,6 +16,7 @@ import {
   Timer,
 } from 'lucide-react'
 import api from '@/lib/api'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useConfirm } from '@/components/confirm-dialog'
 import { PageHeader } from '@/components/page-header'
 import { Gauge as HeaderIcon } from 'lucide-react'
@@ -51,14 +52,10 @@ const actionColors: Record<string, string> = {
   log: 'bg-slate-500/10 text-muted-foreground',
 }
 
-interface ProxyHostBasic {
-  id: string
-  domain_names: string[]
-}
-
 export default function RateLimitsPage() {
   const [rules, setRules] = useState<RateLimitRule[]>([])
-  const [hosts, setHosts] = useState<ProxyHostBasic[]>([])
+  // Every host (not the API's default first 50), from the shared React Query cache.
+  const { data: hosts = [] } = useAllProxyHosts()
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
@@ -90,10 +87,7 @@ export default function RateLimitsPage() {
     }
   }
 
-  usePageData(() => {
-    fetchRules()
-    api.get('/api/proxy-hosts').then(res => setHosts(res.data)).catch(() => {})
-  })
+  usePageData(() => fetchRules())
 
   const resetForm = () => {
     setFormName('')

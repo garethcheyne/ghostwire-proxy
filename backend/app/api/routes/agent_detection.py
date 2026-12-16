@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.cache import cached_json
 from app.core.database import get_db
 from app.models.agent_detection import AgentCapture, AgentDetection, AgentHoneytoken
 from app.models.user import User
@@ -81,39 +82,63 @@ async def get_stats(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Headline numbers for the dashboard."""
+    """Headline numbers for the dashboard.
+
+    The counts are cached for 30 s; the on/off flags are read live from the settings.
+    """
+    config = agent_detection_service.get_config()
+
+    async def _compute() -> dict:
+        return await _stats_counts(db)
+
+    counts = await cached_json("agent_detection:stats", ttl=30, producer=_compute)
+    return AgentDetectionStatsResponse(
+        enabled=bool(config["agentdef_enabled"]),
+        active_deception=bool(config["agentdef_active_deception"]),
+        **counts,
+    )
+
+
+async def _stats_counts(db: AsyncSession) -> dict:
     import json
 
-    config = agent_detection_service.get_config()
     today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
-    total = (await db.execute(select(func.count(AgentDetection.id)))).scalar() or 0
-    confirmed = (
-        await db.execute(select(func.count(AgentDetection.id)).where(AgentDetection.verdict == "confirmed"))
-    ).scalar() or 0
-    suspected = (
-        await db.execute(select(func.count(AgentDetection.id)).where(AgentDetection.verdict == "suspected"))
-    ).scalar() or 0
-    today = (
-        await db.execute(select(func.count(AgentDetection.id)).where(AgentDetection.last_seen >= today_start))
-    ).scalar() or 0
-    engaged = (
-        await db.execute(select(func.count(AgentDetection.id)).where(AgentDetection.active_deception_applied == True))
-    ).scalar() or 0
-    tokens_served = (await db.execute(select(func.count(AgentHoneytoken.id)))).scalar() or 0
-    tokens_used = (
-        await db.execute(select(func.count(AgentHoneytoken.id)).where(AgentHoneytoken.used == True))
-    ).scalar() or 0
-
-    top_rows = (
-        (
-            await db.execute(
-                select(AgentDetection).order_by(AgentDetection.score.desc(), AgentDetection.last_seen.desc()).limit(10)
+    detections = (
+        await db.execute(
+            select(
+                func.count(AgentDetection.id),
+                func.count(AgentDetection.id).filter(AgentDetection.verdict == "confirmed"),
+                func.count(AgentDetection.id).filter(AgentDetection.verdict == "suspected"),
+                func.count(AgentDetection.id).filter(AgentDetection.last_seen >= today_start),
+                func.count(AgentDetection.id).filter(AgentDetection.active_deception_applied == True),
             )
         )
-        .scalars()
-        .all()
-    )
+    ).one()
+    total, confirmed, suspected, today, engaged = (v or 0 for v in detections)
+    tokens = (
+        await db.execute(
+            select(
+                func.count(AgentHoneytoken.id),
+                func.count(AgentHoneytoken.id).filter(AgentHoneytoken.used == True),
+            )
+        )
+    ).one()
+    tokens_served, tokens_used = (v or 0 for v in tokens)
+
+    top_rows = (
+        await db.execute(
+            select(
+                AgentDetection.client_ip,
+                AgentDetection.verdict,
+                AgentDetection.score,
+                AgentDetection.country_code,
+                AgentDetection.last_seen,
+            )
+            .order_by(AgentDetection.score.desc(), AgentDetection.last_seen.desc())
+            .limit(10)
+        )
+    ).all()
     top_agents = [
         {
             "ip": r.client_ip,
@@ -126,8 +151,19 @@ async def get_stats(
     ]
 
     recent_rows = (
-        (await db.execute(select(AgentCapture).order_by(AgentCapture.timestamp.desc()).limit(15))).scalars().all()
-    )
+        await db.execute(
+            select(
+                AgentCapture.client_ip,
+                AgentCapture.verdict_at_capture,
+                AgentCapture.score_at_capture,
+                AgentCapture.host,
+                AgentCapture.reasons,
+                AgentCapture.timestamp,
+            )
+            .order_by(AgentCapture.timestamp.desc())
+            .limit(15)
+        )
+    ).all()
     recent = [
         {
             "ip": r.client_ip,
@@ -140,16 +176,14 @@ async def get_stats(
         for r in recent_rows
     ]
 
-    return AgentDetectionStatsResponse(
-        enabled=bool(config["agentdef_enabled"]),
-        active_deception=bool(config["agentdef_active_deception"]),
-        total_detections=total,
-        confirmed=confirmed,
-        suspected=suspected,
-        detections_today=today,
-        engaged=engaged,
-        honeytokens_served=tokens_served,
-        honeytokens_used=tokens_used,
-        top_agents=top_agents,
-        recent=recent,
-    )
+    return {
+        "total_detections": total,
+        "confirmed": confirmed,
+        "suspected": suspected,
+        "detections_today": today,
+        "engaged": engaged,
+        "honeytokens_served": tokens_served,
+        "honeytokens_used": tokens_used,
+        "top_agents": top_agents,
+        "recent": recent,
+    }

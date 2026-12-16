@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { User, Lock, Loader2, AlertCircle } from 'lucide-react'
+import { User, Lock, Loader2, AlertCircle, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -126,18 +126,14 @@ export default function Login() {
         <div className="relative z-10">
           <div className="flex items-center gap-3">
             <div className="relative h-10 w-10">
-              <img
-                src="/__auth/logo.png"
-                alt="Ghostwire Logo"
-                className="h-10 w-10 object-contain filter-[brightness(0)_saturate(100%)_invert(71%)_sepia(53%)_saturate(425%)_hue-rotate(162deg)_brightness(95%)_contrast(92%)]"
-              />
+              <ShieldCheck className="h-10 w-10 text-cyan-400" aria-hidden="true" />
             </div>
             <div>
               <span className="text-xl font-bold bg-linear-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">
-                Ghostwire
+                Secure Access
               </span>
               <div className="text-[10px] text-white/40 tracking-[0.2em] uppercase">
-                Security Platform
+                Sign-in required
               </div>
             </div>
           </div>
@@ -159,7 +155,7 @@ export default function Login() {
             </span>
           </h1>
           <p className="text-white/40 mt-4 max-w-md">
-            This resource is protected by Ghostwire Proxy. Please authenticate to proceed.
+            This resource is protected. Please authenticate to proceed.
           </p>
         </div>
 
@@ -191,14 +187,10 @@ export default function Login() {
           {/* Mobile Logo */}
           <div className="lg:hidden flex items-center gap-3 mb-8 justify-center">
             <div className="relative h-10 w-10">
-              <img
-                src="/__auth/logo.png"
-                alt="Ghostwire Logo"
-                className="h-10 w-10 object-contain filter-[brightness(0)_saturate(100%)_invert(71%)_sepia(53%)_saturate(425%)_hue-rotate(162deg)_brightness(95%)_contrast(92%)]"
-              />
+              <ShieldCheck className="h-10 w-10 text-cyan-400" aria-hidden="true" />
             </div>
             <span className="text-xl font-bold bg-linear-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">
-              Ghostwire
+              Secure Access
             </span>
           </div>
 
@@ -305,7 +297,7 @@ export default function Login() {
 
               {/* Footer */}
               <p className="text-center text-xs text-white/30">
-                Protected by Ghostwire
+                Protected resource
               </p>
             </CardContent>
           </Card>

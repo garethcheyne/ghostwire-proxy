@@ -12,7 +12,8 @@ class SettingResponse(BaseModel):
     key: str
     value: str | None
     description: str | None
-    updated_at: datetime
+    # None for rows a migration seeded with raw SQL before 2026-12-17 (0023's agentdef_* keys).
+    updated_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

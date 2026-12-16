@@ -316,6 +316,13 @@ export function useTrafficOverview(f: TrafficFilters) {
   })
 }
 
+/**
+ * Countries are always asked for at this limit: the filter bar lists them all and the overview
+ * panel shows the first 10, so with only a time range set both share one request and one
+ * server cache entry.
+ */
+export const TOP_COUNTRIES_LIMIT = 50
+
 export function useTrafficTop(f: TrafficFilters, dimension: TopDimension, limit = 10, enabled = true) {
   return useQuery({
     queryKey: trafficKeys.top(key(f), dimension, limit),
@@ -395,7 +402,12 @@ export interface TrafficLogParams {
   statusClass?: string
   /** Free text over request URI, client IP and user agent. */
   search?: string
+  /** Time window; always sent (default 24h) so a search never scans every stored row. */
+  range?: LogsRange
 }
+
+export const LOGS_RANGES = ['1h', '24h', '7d'] as const
+export type LogsRange = (typeof LOGS_RANGES)[number]
 
 export function useTrafficLogs(params: TrafficLogParams) {
   return useQuery({
@@ -404,6 +416,7 @@ export function useTrafficLogs(params: TrafficLogParams) {
       const query = new URLSearchParams({
         skip: String((params.page - 1) * params.limit),
         limit: String(params.limit),
+        range: params.range ?? '24h',
       })
       if (params.proxyHostId) query.set('proxy_host_id', params.proxyHostId)
       if (params.search) query.set('search', params.search)

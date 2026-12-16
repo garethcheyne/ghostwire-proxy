@@ -4,11 +4,18 @@ The analytics dashboard answers "how is the fleet doing". This answers "what
 happened on *this* site" — the report you would hand to whoever owns the domain:
 what they serve, who asked for it, from where, on what, and who attacked it.
 
-Two data sources, deliberately:
+Three data sources, deliberately:
 
+- `traffic_rollup_hourly` / `traffic_rollup_method_hourly` (through
+  app.services.traffic_query) for request counts, status codes, bytes, bots,
+  latency and the time series. Latency percentiles are estimates from the
+  rollup's latency histogram (see traffic_query.percentile), and leave out
+  long-lived websocket/SSE responses.
 - `traffic_logs` for anything needing request detail (paths, user agents,
-  referrers). Retention prunes these, so this half only ever covers the
-  retention window.
+  referrers, distinct visitors). Retention prunes these, so this half only ever
+  covers the retention window. These queries take one of a few shared slots
+  (RAW_CONCURRENCY) and run under a statement timeout; a section whose query
+  times out comes back empty with ``"degraded": true`` instead of failing.
 - `analytics_daily` / `analytics_geo` rollups for lifetime and long-range
   figures, which survive pruning. That is why "lifetime requests" can be far
   larger than anything the log-derived sections can see.
@@ -20,16 +27,18 @@ sections cover the lifetime span.
 import asyncio
 import logging
 from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, distinct, func, select
+from sqlalchemy import and_, case, distinct, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.models.analytics import AnalyticsDaily, AnalyticsGeo
 from app.models.proxy_host import ProxyHost
-from app.models.traffic_log import TrafficLog
 from app.models.waf import ThreatEvent
+from app.services import traffic_query as tq
 from app.services.client_classifier import classify_bot, parse_browser, parse_device_type, parse_os
 
 logger = logging.getLogger(__name__)
@@ -51,7 +60,60 @@ TOP_N = 25
 # millions of rows would otherwise stream the lot. We take the most recent
 # SAMPLE_LIMIT rows and report the sample size alongside, rather than quietly
 # presenting a partial count as a total.
-SAMPLE_LIMIT = 50_000
+SAMPLE_LIMIT = 5_000
+
+# Raw traffic_logs queries from all reports in this process share this many
+# slots, so a 30-day report (or several at once) can't take every database CPU.
+RAW_CONCURRENCY = 3
+# And none of them runs longer than this.
+RAW_STATEMENT_TIMEOUT_MS = 20_000
+
+# One semaphore per event loop (the API has one; the test suite makes one per test).
+_raw_slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _slots() -> asyncio.Semaphore:
+    global _raw_slots
+    loop = asyncio.get_running_loop()
+    if _raw_slots is None or _raw_slots[0] is not loop:
+        _raw_slots = (loop, asyncio.Semaphore(RAW_CONCURRENCY))
+    return _raw_slots[1]
+
+
+@asynccontextmanager
+async def _raw_session() -> AsyncIterator[AsyncSession]:
+    """A session for raw traffic_logs queries: holds a slot, statement timeout set."""
+    async with _slots(), AsyncSessionLocal() as s:
+        await s.execute(text(f"SET LOCAL statement_timeout = {int(RAW_STATEMENT_TIMEOUT_MS)}"))
+        yield s
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    """True when ``exc`` is Postgres cancelling a statement (statement_timeout)."""
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if getattr(e, "sqlstate", None) == "57014" or getattr(e, "pgcode", None) == "57014":
+            return True
+        if "statement timeout" in str(e):
+            return True
+        e = getattr(e, "orig", None) or e.__cause__
+    return False
+
+
+async def _degradable(name: str, run: Callable[[], Awaitable[dict]], empty: Callable[[], dict]) -> dict:
+    """Run a raw section; if its query times out, return ``empty()`` flagged as degraded."""
+    try:
+        return await run()
+    except Exception as exc:
+        if not _is_timeout(exc):
+            raise
+        logger.warning("Host report section %r timed out; returning it empty", name)
+        out = empty()
+        out["degraded"] = True
+        out["degraded_reason"] = "timeout"
+        return out
 
 
 def _percent(part: int, whole: int) -> float:
@@ -81,6 +143,10 @@ def _i(value) -> int:
         return 0
 
 
+def _bucket_unit(period: str) -> str:
+    return "hour" if period == "24h" else "day"
+
+
 async def build_host_report(
     db: AsyncSession,
     host: ProxyHost,
@@ -91,27 +157,31 @@ async def build_host_report(
     delta = PERIODS.get(period, PERIODS["30d"])
     start = now - delta
     prev_start = start - delta
+    unit = _bucket_unit(period)
 
-    host_filter = TrafficLog.proxy_host_id == host.id
-    window = and_(host_filter, TrafficLog.timestamp >= start)
-    prev_window = and_(host_filter, TrafficLog.timestamp >= prev_start, TrafficLog.timestamp < start)
+    # Distinct visitors / users can't come from the rollup. One raw pass answers
+    # them for the overview, the previous period and every time-series bucket;
+    # both sections wait on the same task.
+    distinct_task = asyncio.ensure_future(_distinct_pass(host.id, start, prev_start, unit))
 
     # Each block opens its own session so they can genuinely run concurrently —
-    # a single AsyncSession serialises its queries.
+    # a single AsyncSession serialises its queries. Raw blocks queue for a slot.
     results = await asyncio.gather(
-        _overview(window, prev_window),
-        _timeseries(host.id, start, period),
-        _top_paths(window),
-        _status_and_methods(window),
-        _client_breakdown(window),
-        _geography(window),
-        _referrers(window),
-        _visitors(window),
+        _overview(host.id, start, prev_start, distinct_task),
+        _timeseries(host.id, start, unit, distinct_task),
+        _top_paths(host.id, start),
+        _status_and_methods(host.id, start),
+        _client_breakdown(host.id, start),
+        _geography(host.id, start),
+        _referrers(host.id, start),
+        _visitors(host.id, start),
         _security(host.id, start, prev_start),
         _lifetime(host.id),
         _nodes(host.id, start),
         return_exceptions=True,
     )
+    # Retrieve the shared task's outcome even if both waiting sections failed first.
+    await asyncio.gather(distinct_task, return_exceptions=True)
 
     names = [
         "overview",
@@ -149,6 +219,7 @@ async def build_host_report(
         "period_end": now.isoformat(),
         "generated_at": now.isoformat(),
         "detail_source": "traffic_logs (subject to retention)",
+        "summary_source": "traffic_rollup_hourly (latency percentiles estimated from a histogram)",
         "lifetime_source": "analytics_daily rollups",
     }
     return report
@@ -157,234 +228,237 @@ async def build_host_report(
 async def _nodes(host_id: str, start: datetime) -> dict:
     """Which upstream node served the traffic (load-balanced hosts): share,
     errors, latency and failovers per node."""
-    from app.services import traffic_nodes, traffic_query
+    from app.services import traffic_nodes
 
-    async with AsyncSessionLocal() as s:
-        f = traffic_query.TrafficFilters(start=start, host_ids=[host_id])
+    # Mostly rollup, but the failover pairs read raw rows: take a slot.
+    async with _slots(), AsyncSessionLocal() as s:
+        f = tq.TrafficFilters(start=start, host_ids=[host_id])
         return await traffic_nodes.node_summary(s, f, now=datetime.now(UTC))
 
 
-async def _overview(window, prev_window) -> dict:
+_DISTINCT_SQL = """
+SELECT GROUPING(b) AS is_total, cur, b,
+       count(DISTINCT client_ip) AS ips,
+       count(DISTINCT auth_user) AS users,
+       max(response_time) FILTER (WHERE is_streaming IS NOT TRUE) AS max_rt
+FROM (
+    SELECT timestamp >= :start AS cur, date_trunc('{unit}', timestamp, 'UTC') AS b,
+           client_ip, auth_user, response_time, is_streaming
+    FROM traffic_logs
+    WHERE proxy_host_id = :host AND timestamp >= :prev_start
+) r
+GROUP BY GROUPING SETS ((cur), (cur, b))
+"""  # {unit} is 'hour' or 'day' (_bucket_unit); values are bound parameters
+
+
+async def _distinct_pass(host_id: str, start: datetime, prev_start: datetime, unit: str) -> dict:
+    """Distinct client IPs / users for the period, the previous period and each bucket."""
+    assert unit in ("hour", "day")
+    async with _raw_session() as s:
+        rows = (
+            await s.execute(
+                text(_DISTINCT_SQL.format(unit=unit)),
+                {"host": host_id, "start": start, "prev_start": prev_start},
+            )
+        ).mappings()
+        out: dict = {"current": None, "previous": None, "buckets": {}}
+        for r in rows:
+            if r["is_total"]:
+                out["current" if r["cur"] else "previous"] = dict(r)
+            elif r["cur"]:
+                out["buckets"][r["b"]] = _i(r["ips"])
+    return out
+
+
+async def _rollup(host_id: str, start: datetime, end: datetime | None = None, dims=(), **kw) -> list[dict]:
+    async with AsyncSessionLocal() as s:
+        f = tq.TrafficFilters(start=start, end=end, host_ids=[host_id])
+        return await tq.aggregate(s, f, dims, **kw)
+
+
+async def _overview(host_id: str, start: datetime, prev_start: datetime, distinct_task: asyncio.Future) -> dict:
     """Headline numbers, and how they moved against the preceding period."""
     async with AsyncSessionLocal() as s:
-        # is_streaming rows are excluded from latency only — a websocket that
-        # stayed open 40 minutes is not a 40-minute response time.
-        latency_filter = and_(window, TrafficLog.is_streaming.isnot(True))
+        watermark = await tq.rolled_until(s)
+        f = tq.TrafficFilters(start=start, host_ids=[host_id])
+        rows = await tq.aggregate(s, f, ["status_class"], watermark=watermark)
+        fp = tq.TrafficFilters(start=prev_start, end=start, host_ids=[host_id])
+        prev_rows = await tq.aggregate(s, fp, (), watermark=watermark)
 
-        row = (
-            await s.execute(
-                select(
-                    func.count(TrafficLog.id),
-                    func.count(distinct(TrafficLog.client_ip)),
-                    func.coalesce(func.sum(TrafficLog.bytes_sent), 0),
-                    func.coalesce(func.sum(TrafficLog.bytes_received), 0),
-                    func.sum(case((TrafficLog.status >= 400, 1), else_=0)),
-                    func.sum(case((TrafficLog.is_bot.is_(True), 1), else_=0)),
-                    func.count(distinct(TrafficLog.auth_user)),
-                ).where(window)
-            )
-        ).first()
+    m = tq.merge(rows)
+    requests = m["requests"]
+    errors = sum(r["requests"] for r in rows if (r["status_class"] or 0) >= 4)
+    bots = m["bot_requests"]
+    prev_requests = tq.merge(prev_rows)["requests"]
+    # is_streaming rows are excluded from latency only — a websocket that
+    # stayed open 40 minutes is not a 40-minute response time.
+    lat = tq.latency_summary(m)
 
-        latency = (
-            await s.execute(
-                select(
-                    func.avg(TrafficLog.response_time),
-                    func.percentile_cont(0.5).within_group(TrafficLog.response_time.asc()),
-                    func.percentile_cont(0.95).within_group(TrafficLog.response_time.asc()),
-                    func.percentile_cont(0.99).within_group(TrafficLog.response_time.asc()),
-                    func.max(TrafficLog.response_time),
-                ).where(and_(latency_filter, TrafficLog.response_time.isnot(None)))
-            )
-        ).first()
+    degraded = False
+    try:
+        d = await asyncio.shield(distinct_task)
+        cur = d["current"] or {}
+        prev = d["previous"] or {}
+        visitors: int | None = _i(cur.get("ips"))
+        users: int | None = _i(cur.get("users"))
+        max_rt = cur.get("max_rt")
+        prev_visitors: int | None = _i(prev.get("ips"))
+    except Exception as exc:
+        if not _is_timeout(exc):
+            raise
+        degraded = True
+        visitors = users = max_rt = prev_visitors = None
 
-        prev = (
-            await s.execute(
-                select(
-                    func.count(TrafficLog.id),
-                    func.count(distinct(TrafficLog.client_ip)),
-                ).where(prev_window)
-            )
-        ).first()
-
-    requests = row[0] or 0
-    visitors = row[1] or 0
-    errors = row[4] or 0
-    bots = row[5] or 0
-    prev_requests = prev[0] or 0
-    prev_visitors = prev[1] or 0
-
-    def change(current: int, previous: int) -> float | None:
-        if not previous:
+    def change(current: int | None, previous: int | None) -> float | None:
+        if not previous or current is None:
             return None
         return round((current - previous) / previous * 100, 1)
 
-    return {
+    out = {
         "total_requests": requests,
         "unique_visitors": visitors,
-        "bytes_sent": _i(row[2]),
-        "bytes_received": _i(row[3]),
+        "bytes_sent": m["bytes_sent"],
+        "bytes_received": m["bytes_received"],
         "error_count": errors,
         "error_rate": _percent(errors, requests),
         "bot_requests": bots,
         "bot_percent": _percent(bots, requests),
         "human_requests": requests - bots,
-        "identified_users": row[6] or 0,
-        "avg_response_time_ms": _f(latency[0]),
-        "p50_response_time_ms": _f(latency[1]),
-        "p95_response_time_ms": _f(latency[2]),
-        "p99_response_time_ms": _f(latency[3]),
-        "max_response_time_ms": _i(latency[4]) if latency[4] is not None else None,
+        "identified_users": users,
+        "avg_response_time_ms": _f(lat["avg"]),
+        "p50_response_time_ms": _f(lat["p50"]),
+        "p95_response_time_ms": _f(lat["p95"]),
+        "p99_response_time_ms": _f(lat["p99"]),
+        "max_response_time_ms": _i(max_rt) if max_rt is not None else None,
         "requests_change_percent": change(requests, prev_requests),
         "visitors_change_percent": change(visitors, prev_visitors),
         "previous_requests": prev_requests,
         "previous_visitors": prev_visitors,
     }
+    if degraded:
+        out["degraded"] = True
+        out["degraded_reason"] = "timeout"
+    return out
 
 
-async def _timeseries(host_id: str, start: datetime, period: str) -> dict:
+async def _timeseries(host_id: str, start: datetime, unit: str, distinct_task: asyncio.Future) -> dict:
     """Requests over time. Hourly for a day, daily beyond that."""
-    bucket = "hour" if period == "24h" else "day"
+    stride = timedelta(hours=1) if unit == "hour" else timedelta(days=1)
+    rows = await _rollup(host_id, start, dims=["status_class"], stride=stride, order="bucket")
 
-    async with AsyncSessionLocal() as s:
-        trunc = func.date_trunc(bucket, TrafficLog.timestamp)
-        rows = (
-            await s.execute(
-                select(
-                    trunc.label("bucket"),
-                    func.count(TrafficLog.id),
-                    func.count(distinct(TrafficLog.client_ip)),
-                    func.coalesce(func.sum(TrafficLog.bytes_sent), 0),
-                    func.sum(case((TrafficLog.status >= 400, 1), else_=0)),
-                    func.sum(case((TrafficLog.is_bot.is_(True), 1), else_=0)),
-                    func.avg(TrafficLog.response_time),
-                )
-                .where(and_(TrafficLog.proxy_host_id == host_id, TrafficLog.timestamp >= start))
-                .group_by("bucket")
-                .order_by("bucket")
-            )
-        ).all()
+    by_bucket: dict[datetime, list[dict]] = {}
+    for r in rows:
+        by_bucket.setdefault(r["bucket"], []).append(r)
 
-    return {
-        "bucket": bucket,
-        "points": [
+    degraded = False
+    try:
+        visitors: dict | None = (await asyncio.shield(distinct_task))["buckets"]
+    except Exception as exc:
+        if not _is_timeout(exc):
+            raise
+        degraded = True
+        visitors = None
+
+    points = []
+    for bucket in sorted(by_bucket):
+        rs = by_bucket[bucket]
+        m = tq.merge(rs)
+        points.append(
             {
-                "timestamp": r[0].isoformat() if r[0] else None,
-                "requests": r[1] or 0,
-                "unique_visitors": r[2] or 0,
-                "bytes_sent": _i(r[3]),
-                "errors": r[4] or 0,
-                "bot_requests": r[5] or 0,
-                "avg_response_time_ms": _f(r[6]),
+                "timestamp": bucket.isoformat() if bucket else None,
+                "requests": m["requests"],
+                "unique_visitors": visitors.get(bucket, 0) if visitors is not None else None,
+                "bytes_sent": m["bytes_sent"],
+                "errors": sum(r["requests"] for r in rs if (r["status_class"] or 0) >= 4),
+                "bot_requests": m["bot_requests"],
+                "avg_response_time_ms": round(m["rt_sum"] / m["rt_count"], 1) if m["rt_count"] else None,
             }
-            for r in rows
-        ],
-    }
+        )
+    out: dict = {"bucket": unit, "points": points}
+    if degraded:
+        out["degraded"] = True
+        out["degraded_reason"] = "timeout"
+    return out
 
 
-async def _top_paths(window) -> dict:
+# One pass over the window answers all three path lists: per-URI figures, then
+# the top N by volume, by p95 latency (at least 10 timed requests) and by errors.
+_PATHS_SQL = """
+WITH per AS (
+    SELECT request_uri AS uri,
+           count(*) AS requests,
+           count(DISTINCT client_ip) AS ips,
+           avg(response_time) AS avg_rt,
+           coalesce(sum(bytes_sent), 0) AS bytes_sent,
+           count(*) FILTER (WHERE status >= 400) AS errors,
+           max(status) FILTER (WHERE status >= 400) AS error_status,
+           count(*) FILTER (WHERE response_time IS NOT NULL AND is_streaming IS NOT TRUE) AS timed,
+           percentile_cont(0.95) WITHIN GROUP (ORDER BY response_time)
+               FILTER (WHERE response_time IS NOT NULL AND is_streaming IS NOT TRUE) AS p95,
+           avg(response_time) FILTER (WHERE is_streaming IS NOT TRUE) AS timed_avg
+    FROM traffic_logs
+    WHERE proxy_host_id = :host AND timestamp >= :start
+    GROUP BY 1
+), ranked AS (
+    SELECT per.*,
+           row_number() OVER (ORDER BY requests DESC, uri) AS r_popular,
+           row_number() OVER (PARTITION BY timed >= 10 ORDER BY p95 DESC NULLS LAST, uri) AS r_slow,
+           row_number() OVER (PARTITION BY errors > 0 ORDER BY errors DESC, uri) AS r_error
+    FROM per
+)
+SELECT * FROM ranked
+WHERE r_popular <= :n OR (timed >= 10 AND r_slow <= :n) OR (errors > 0 AND r_error <= :n)
+"""
+
+
+async def _top_paths(host_id: str, start: datetime) -> dict:
     """Which URLs this site actually serves, and which of them hurt."""
+
+    async def run() -> dict:
+        async with _raw_session() as s:
+            rows = (await s.execute(text(_PATHS_SQL), {"host": host_id, "start": start, "n": TOP_N})).mappings().all()
+        popular = sorted((r for r in rows if r["r_popular"] <= TOP_N), key=lambda r: r["r_popular"])
+        slowest = sorted((r for r in rows if r["timed"] >= 10 and r["r_slow"] <= TOP_N), key=lambda r: r["r_slow"])
+        erroring = sorted((r for r in rows if r["errors"] > 0 and r["r_error"] <= TOP_N), key=lambda r: r["r_error"])
+        return {
+            "top_paths": [
+                {
+                    "uri": r["uri"],
+                    "requests": _i(r["requests"]),
+                    "unique_visitors": _i(r["ips"]),
+                    "avg_response_time_ms": _f(r["avg_rt"]),
+                    "bytes_sent": _i(r["bytes_sent"]),
+                    "errors": _i(r["errors"]),
+                    "error_rate": _percent(_i(r["errors"]), _i(r["requests"])),
+                }
+                for r in popular
+            ],
+            "slowest_paths": [
+                {
+                    "uri": r["uri"],
+                    "requests": _i(r["timed"]),
+                    "p95_response_time_ms": _f(r["p95"]),
+                    "avg_response_time_ms": _f(r["timed_avg"]),
+                }
+                for r in slowest
+            ],
+            "error_paths": [
+                {"uri": r["uri"], "errors": _i(r["errors"]), "example_status": r["error_status"]} for r in erroring
+            ],
+        }
+
+    return await _degradable("paths", run, lambda: {"top_paths": [], "slowest_paths": [], "error_paths": []})
+
+
+async def _status_and_methods(host_id: str, start: datetime) -> dict:
     async with AsyncSessionLocal() as s:
-        popular = (
-            await s.execute(
-                select(
-                    TrafficLog.request_uri,
-                    func.count(TrafficLog.id).label("requests"),
-                    func.count(distinct(TrafficLog.client_ip)),
-                    func.avg(TrafficLog.response_time),
-                    func.coalesce(func.sum(TrafficLog.bytes_sent), 0),
-                    func.sum(case((TrafficLog.status >= 400, 1), else_=0)),
-                )
-                .where(window)
-                .group_by(TrafficLog.request_uri)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
+        watermark = await tq.rolled_until(s)
+        f = tq.TrafficFilters(start=start, host_ids=[host_id])
+        status_rows = await tq.aggregate(s, f, ["status"], watermark=watermark)
+        methods = await tq.method_counts(s, f, watermark=watermark, limit=100)
 
-        # Slowest paths, by p95 rather than mean, and only where there is enough
-        # volume for a percentile to mean anything.
-        slowest = (
-            await s.execute(
-                select(
-                    TrafficLog.request_uri,
-                    func.count(TrafficLog.id).label("requests"),
-                    func.percentile_cont(0.95).within_group(TrafficLog.response_time.asc()),
-                    func.avg(TrafficLog.response_time),
-                )
-                .where(
-                    and_(
-                        window,
-                        TrafficLog.response_time.isnot(None),
-                        TrafficLog.is_streaming.isnot(True),
-                    )
-                )
-                .group_by(TrafficLog.request_uri)
-                .having(func.count(TrafficLog.id) >= 10)
-                .order_by(func.percentile_cont(0.95).within_group(TrafficLog.response_time.asc()).desc())
-                .limit(TOP_N)
-            )
-        ).all()
-
-        erroring = (
-            await s.execute(
-                select(
-                    TrafficLog.request_uri,
-                    func.count(TrafficLog.id).label("errors"),
-                    func.max(TrafficLog.status),
-                )
-                .where(and_(window, TrafficLog.status >= 400))
-                .group_by(TrafficLog.request_uri)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
-
-    return {
-        "top_paths": [
-            {
-                "uri": r[0],
-                "requests": r[1],
-                "unique_visitors": r[2],
-                "avg_response_time_ms": _f(r[3]),
-                "bytes_sent": _i(r[4]),
-                "errors": r[5] or 0,
-                "error_rate": _percent(r[5] or 0, r[1]),
-            }
-            for r in popular
-        ],
-        "slowest_paths": [
-            {
-                "uri": r[0],
-                "requests": r[1],
-                "p95_response_time_ms": _f(r[2]),
-                "avg_response_time_ms": _f(r[3]),
-            }
-            for r in slowest
-        ],
-        "error_paths": [{"uri": r[0], "errors": r[1], "example_status": r[2]} for r in erroring],
-    }
-
-
-async def _status_and_methods(window) -> dict:
-    async with AsyncSessionLocal() as s:
-        statuses = (
-            await s.execute(
-                select(TrafficLog.status, func.count(TrafficLog.id))
-                .where(window)
-                .group_by(TrafficLog.status)
-                .order_by(func.count(TrafficLog.id).desc())
-            )
-        ).all()
-
-        methods = (
-            await s.execute(
-                select(TrafficLog.request_method, func.count(TrafficLog.id))
-                .where(window)
-                .group_by(TrafficLog.request_method)
-                .order_by(func.count(TrafficLog.id).desc())
-            )
-        ).all()
-
+    statuses = [(r["status"], r["requests"]) for r in status_rows]
+    statuses.sort(key=lambda x: x[1], reverse=True)
     total = sum(c for _, c in statuses) or 0
     families = {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0, "other": 0}
     for code, count in statuses:
@@ -404,28 +478,15 @@ async def _status_and_methods(window) -> dict:
     return {
         "status_families": families,
         "status_codes": [{"status": c, "requests": n, "percent": _percent(n, total)} for c, n in statuses[:TOP_N]],
-        "methods": [{"method": m or "UNKNOWN", "requests": n, "percent": _percent(n, total)} for m, n in methods],
+        "methods": [
+            {"method": m["value"] or "UNKNOWN", "requests": m["requests"], "percent": _percent(m["requests"], total)}
+            for m in methods
+        ],
     }
 
 
-async def _client_breakdown(window) -> dict:
-    """Browser, OS, device and bot mix.
-
-    User-Agent strings can't be grouped in SQL, so this samples the most recent
-    rows and reports how many it looked at.
-    """
-    async with AsyncSessionLocal() as s:
-        total = (await s.execute(select(func.count(TrafficLog.id)).where(window))).scalar() or 0
-
-        rows = (
-            await s.execute(
-                select(TrafficLog.user_agent, TrafficLog.is_bot)
-                .where(window)
-                .order_by(TrafficLog.timestamp.desc())
-                .limit(SAMPLE_LIMIT)
-            )
-        ).all()
-
+def _parse_clients(rows: list[tuple[str | None, bool | None]]) -> dict:
+    """Browser / OS / device / bot counts for a user-agent sample (CPU-bound)."""
     browsers: Counter = Counter()
     systems: Counter = Counter()
     devices: Counter = Counter()
@@ -455,8 +516,6 @@ async def _client_breakdown(window) -> dict:
 
     return {
         "sample_size": sample,
-        "total_in_period": total,
-        "sampled": sample < total,
         "browsers": top(browsers),
         "operating_systems": top(systems),
         "devices": top(devices),
@@ -468,140 +527,166 @@ async def _client_breakdown(window) -> dict:
     }
 
 
-async def _geography(window) -> dict:
-    async with AsyncSessionLocal() as s:
-        rows = (
-            await s.execute(
-                select(
-                    TrafficLog.country_code,
-                    func.max(TrafficLog.country_name),
-                    func.count(TrafficLog.id),
-                    func.count(distinct(TrafficLog.client_ip)),
-                    func.coalesce(func.sum(TrafficLog.bytes_sent), 0),
+async def _client_breakdown(host_id: str, start: datetime) -> dict:
+    """Browser, OS, device and bot mix.
+
+    User-Agent strings can't be grouped in SQL, so this samples the most recent
+    rows and reports how many it looked at.
+    """
+    totals = await _rollup(host_id, start)
+    total = totals[0]["requests"] if totals else 0
+
+    async def run() -> dict:
+        async with _raw_session() as s:
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT user_agent, is_bot FROM traffic_logs "
+                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "ORDER BY timestamp DESC LIMIT :n"
+                    ),
+                    {"host": host_id, "start": start, "n": SAMPLE_LIMIT},
                 )
-                .where(and_(window, TrafficLog.country_code.isnot(None)))
-                .group_by(TrafficLog.country_code)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
+            ).all()
+        parsed = await asyncio.to_thread(_parse_clients, [(r[0], r[1]) for r in rows])
+        parsed["total_in_period"] = total
+        parsed["sampled"] = parsed["sample_size"] < total
+        return parsed
 
-        unknown = (
-            await s.execute(select(func.count(TrafficLog.id)).where(and_(window, TrafficLog.country_code.is_(None))))
-        ).scalar() or 0
+    def empty() -> dict:
+        out = _parse_clients([])
+        out.update(total_in_period=total, sampled=True)
+        return out
 
-    total = sum(r[2] for r in rows) + unknown
-
-    return {
-        "countries": [
-            {
-                "country_code": r[0],
-                "country_name": r[1] or r[0],
-                "requests": r[2],
-                "unique_visitors": r[3],
-                "bytes_sent": _i(r[4]),
-                "percent": _percent(r[2], total),
-            }
-            for r in rows
-        ],
-        "unlocated_requests": unknown,
-    }
+    return await _degradable("clients", run, empty)
 
 
-async def _referrers(window) -> dict:
+async def _geography(host_id: str, start: datetime) -> dict:
+    async def run() -> dict:
+        async with _raw_session() as s:
+            # One pass: located countries and the unlocated (NULL) group together.
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT country_code, max(country_name), count(*), count(DISTINCT client_ip), "
+                        "coalesce(sum(bytes_sent), 0) FROM traffic_logs "
+                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "GROUP BY country_code ORDER BY count(*) DESC"
+                    ),
+                    {"host": host_id, "start": start},
+                )
+            ).all()
+        located = [r for r in rows if r[0] is not None]
+        unknown = sum(_i(r[2]) for r in rows if r[0] is None)
+        top = located[:TOP_N]
+        total = sum(_i(r[2]) for r in top) + unknown
+        return {
+            "countries": [
+                {
+                    "country_code": r[0],
+                    "country_name": r[1] or r[0],
+                    "requests": _i(r[2]),
+                    "unique_visitors": _i(r[3]),
+                    "bytes_sent": _i(r[4]),
+                    "percent": _percent(_i(r[2]), total),
+                }
+                for r in top
+            ],
+            "unlocated_requests": unknown,
+        }
+
+    return await _degradable("geography", run, lambda: {"countries": [], "unlocated_requests": 0})
+
+
+async def _referrers(host_id: str, start: datetime) -> dict:
     """Where visitors arrived from. Direct traffic sends no Referer at all."""
-    async with AsyncSessionLocal() as s:
-        rows = (
-            await s.execute(
-                select(TrafficLog.referer, func.count(TrafficLog.id))
-                .where(and_(window, TrafficLog.referer.isnot(None), TrafficLog.referer != ""))
-                .group_by(TrafficLog.referer)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
 
-        direct = (
-            await s.execute(
-                select(func.count(TrafficLog.id)).where(
-                    and_(window, (TrafficLog.referer.is_(None)) | (TrafficLog.referer == ""))
+    async def run() -> dict:
+        async with _raw_session() as s:
+            # One pass: the "direct" group (no referer) sorts first, then the top referers.
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT NULLIF(referer, '') AS ref, count(*) AS n FROM traffic_logs "
+                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "GROUP BY 1 ORDER BY (NULLIF(referer, '') IS NULL) DESC, n DESC LIMIT :lim"
+                    ),
+                    {"host": host_id, "start": start, "lim": TOP_N + 1},
                 )
-            )
-        ).scalar() or 0
+            ).all()
+        direct = sum(_i(r[1]) for r in rows if r[0] is None)
+        named = [(r[0], _i(r[1])) for r in rows if r[0] is not None][:TOP_N]
 
-    # Group by originating domain as well as exact URL — "which site sends me
-    # traffic" is usually the more useful question.
-    domains: Counter = Counter()
-    for ref, count in rows:
-        try:
-            domain = ref.split("//", 1)[-1].split("/", 1)[0].lower()
-        except Exception:
-            domain = ref
-        domains[domain] += count
+        # Group by originating domain as well as exact URL — "which site sends me
+        # traffic" is usually the more useful question.
+        domains: Counter = Counter()
+        for ref, count in named:
+            try:
+                domain = ref.split("//", 1)[-1].split("/", 1)[0].lower()
+            except Exception:
+                domain = ref
+            domains[domain] += count
 
-    return {
-        "referrers": [{"referer": r[0], "requests": r[1]} for r in rows],
-        "referring_domains": [{"domain": d, "requests": n} for d, n in domains.most_common(TOP_N)],
-        "direct_requests": direct,
-    }
+        return {
+            "referrers": [{"referer": ref, "requests": n} for ref, n in named],
+            "referring_domains": [{"domain": d, "requests": n} for d, n in domains.most_common(TOP_N)],
+            "direct_requests": direct,
+        }
+
+    return await _degradable("referrers", run, lambda: {"referrers": [], "referring_domains": [], "direct_requests": 0})
 
 
-async def _visitors(window) -> dict:
-    async with AsyncSessionLocal() as s:
-        top_ips = (
-            await s.execute(
-                select(
-                    TrafficLog.client_ip,
-                    func.count(TrafficLog.id),
-                    func.max(TrafficLog.country_name),
-                    func.coalesce(func.sum(TrafficLog.bytes_sent), 0),
-                    func.max(TrafficLog.timestamp),
-                    func.sum(case((TrafficLog.is_bot.is_(True), 1), else_=0)),
+async def _visitors(host_id: str, start: datetime) -> dict:
+    params = {"host": host_id, "start": start, "n": TOP_N}
+
+    async def run() -> dict:
+        async with _raw_session() as s:
+            top_ips = (
+                await s.execute(
+                    text(
+                        "SELECT client_ip, count(*), max(country_name), coalesce(sum(bytes_sent), 0), "
+                        "max(timestamp), count(*) FILTER (WHERE is_bot IS TRUE) FROM traffic_logs "
+                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "GROUP BY client_ip ORDER BY count(*) DESC LIMIT :n"
+                    ),
+                    params,
                 )
-                .where(window)
-                .group_by(TrafficLog.client_ip)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
-
-        users = (
-            await s.execute(
-                select(
-                    TrafficLog.auth_user,
-                    func.count(TrafficLog.id),
-                    func.count(distinct(TrafficLog.client_ip)),
-                    func.max(TrafficLog.timestamp),
+            ).all()
+            users = (
+                await s.execute(
+                    text(
+                        "SELECT auth_user, count(*), count(DISTINCT client_ip), max(timestamp) FROM traffic_logs "
+                        "WHERE proxy_host_id = :host AND timestamp >= :start AND auth_user IS NOT NULL "
+                        "GROUP BY auth_user ORDER BY count(*) DESC LIMIT :n"
+                    ),
+                    params,
                 )
-                .where(and_(window, TrafficLog.auth_user.isnot(None)))
-                .group_by(TrafficLog.auth_user)
-                .order_by(func.count(TrafficLog.id).desc())
-                .limit(TOP_N)
-            )
-        ).all()
+            ).all()
 
-    return {
-        "top_ips": [
-            {
-                "client_ip": r[0],
-                "requests": r[1],
-                "country_name": r[2],
-                "bytes_sent": _i(r[3]),
-                "last_seen": r[4].isoformat() if r[4] else None,
-                "bot_requests": r[5] or 0,
-            }
-            for r in top_ips
-        ],
-        "authenticated_users": [
-            {
-                "username": r[0],
-                "requests": r[1],
-                "distinct_ips": r[2],
-                "last_seen": r[3].isoformat() if r[3] else None,
-            }
-            for r in users
-        ],
-    }
+        return {
+            "top_ips": [
+                {
+                    "client_ip": r[0],
+                    "requests": _i(r[1]),
+                    "country_name": r[2],
+                    "bytes_sent": _i(r[3]),
+                    "last_seen": r[4].isoformat() if r[4] else None,
+                    "bot_requests": _i(r[5]),
+                }
+                for r in top_ips
+            ],
+            "authenticated_users": [
+                {
+                    "username": r[0],
+                    "requests": _i(r[1]),
+                    "distinct_ips": _i(r[2]),
+                    "last_seen": r[3].isoformat() if r[3] else None,
+                }
+                for r in users
+            ],
+        }
+
+    return await _degradable("visitors", run, lambda: {"top_ips": [], "authenticated_users": []})
 
 
 async def _security(host_id: str, start: datetime, prev_start: datetime) -> dict:

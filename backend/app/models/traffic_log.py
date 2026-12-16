@@ -1,14 +1,14 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, Integer, SmallInteger, String, Text, text
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, Integer, SmallInteger, String, Text
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
 
 # The upstream that produced the response: nginx records "a:1, b:2" when it
 # retried, and the last one answered. Host part without the port, for grouping
-# one VM's ports together. Immutable expressions, so they can be indexed.
+# one VM's ports together. Immutable expressions (they were indexed until 0025).
 UPSTREAM_SQL = r"regexp_replace(coalesce(upstream_addr, ''), '^.*,\s*', '')"
 UPSTREAM_HOST_SQL = r"regexp_replace(regexp_replace(coalesce(upstream_addr, ''), '^.*,\s*', ''), ':[0-9]+$', '')"
 
@@ -68,7 +68,8 @@ class TrafficLog(Base):
 
     # Client classification. NULL means "not classified" (rows written before
     # this existed), which is deliberately distinct from False.
-    is_bot = Column(Boolean, nullable=True, index=True)
+    # Not indexed (dropped in migration 0025): only ever filtered alongside a time window.
+    is_bot = Column(Boolean, nullable=True)
     # Long-lived connections (websocket upgrades, SSE streams). Their duration
     # measures how long someone stayed connected, not how slow the server was,
     # so they are excluded from latency statistics.
@@ -80,10 +81,8 @@ class TrafficLog(Base):
     __table_args__ = (
         Index('idx_traffic_logs_host_timestamp', 'proxy_host_id', 'timestamp'),
         Index('idx_traffic_logs_timestamp_status', 'timestamp', 'status'),
-        # Backend (VM) drill-down: the upstream's host part, port dropped, from the
-        # last address nginx tried. Queries must use UPSTREAM_HOST_SQL verbatim
-        # or the planner won't use it.
-        Index('idx_traffic_logs_upstream_host_ts', text(UPSTREAM_HOST_SQL), 'timestamp'),
+        # (idx_traffic_logs_upstream_host_ts on UPSTREAM_HOST_SQL was dropped in
+        # migration 0025: backend filters come from the rollup or a time window.)
         # Per-backend breakdown of a load-balanced host (migration 0016)
         Index('idx_traffic_logs_host_upstream_server_ts', 'proxy_host_id', 'upstream_server_id', 'timestamp'),
     )

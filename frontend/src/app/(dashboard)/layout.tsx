@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Suspense, useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { AppShell } from '@/components/app-shell'
 import { HeaderSearch } from '@/components/layout/header-search'
@@ -10,6 +10,7 @@ import { UpdateBanner } from '@/components/layout/update-banner'
 import { navigation, mobileTabs } from '@/components/layout/nav-config'
 import { ConfirmDialogProvider } from '@/components/confirm-dialog'
 import { IpActionsProvider } from '@/components/ip-actions-provider'
+import { ContentSkeleton } from '@/components/load-state'
 import api from '@/lib/api'
 import { authClient } from '@/lib/auth-client'
 import { clearLegacySession } from '@/lib/session'
@@ -20,52 +21,36 @@ export default function DashboardLayout({
   children: React.ReactNode
 }) {
   const router = useRouter()
-  const [isLoading, setIsLoading] = useState(true)
   const [version, setVersion] = useState<string | null>(null)
 
+  // src/proxy.ts already sent anyone without a session cookie to sign-in, so the dashboard renders
+  // straight away and this check runs alongside the page's own requests instead of before them.
+  // It catches a cookie whose session has expired or been revoked; so does the API (every call
+  // checks the session, and a 401 goes to sign-in in src/lib/api.ts), so no data is shown either way.
   useEffect(() => {
-    // Check authentication (Better Auth session cookie)
     let cancelled = false
+    const toLogin = () => {
+      clearLegacySession()
+      const next = window.location.pathname + window.location.search
+      router.replace(`/auth/login?next=${encodeURIComponent(next)}`)
+    }
     authClient
       .getSession()
-      .then(({ data }) => {
-        if (cancelled) return
-        if (data) {
-          setIsLoading(false)
-        } else {
-          clearLegacySession()
-          const next = window.location.pathname + window.location.search
-          router.push(`/auth/login?next=${encodeURIComponent(next)}`)
-        }
+      .then(({ data, error }) => {
+        // An error here is a network or server failure, not "signed out": leave that to the
+        // API's 401 handling rather than bouncing a signed-in user to the sign-in page.
+        if (!cancelled && !data && !error) toLogin()
       })
-      .catch(() => {
-        if (!cancelled) router.push('/auth/login')
-      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [router])
 
-  // The version for the sidebar footer, once signed in (as the sidebar used to fetch it on mount).
+  // The version for the sidebar footer.
   useEffect(() => {
-    if (isLoading) return
     api.get('/version').then(res => setVersion(res.data.version)).catch(() => {})
-  }, [isLoading])
-
-  if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative h-12 w-12">
-            <div className="absolute inset-0 animate-ping rounded-full bg-brand/30" />
-            <div className="absolute inset-2 animate-spin rounded-full border-2 border-brand border-t-transparent" />
-            <div className="absolute inset-4 rounded-full bg-brand/50" />
-          </div>
-          <p className="text-sm text-muted-foreground animate-pulse">Initializing...</p>
-        </div>
-      </div>
-    )
-  }
+  }, [])
 
   return (
     <ConfirmDialogProvider>
@@ -87,7 +72,9 @@ export default function DashboardLayout({
           userMenu={<UserMenu />}
           banner={<UpdateBanner />}
         >
-          {children}
+          {/* Pages that read the URL (useSearchParams) render in the browser only; the rest of the
+              page, and the shell, are prerendered around them. */}
+          <Suspense fallback={<ContentSkeleton stats={4} rows={4} />}>{children}</Suspense>
         </AppShell>
       </IpActionsProvider>
     </ConfirmDialogProvider>

@@ -60,7 +60,7 @@ export default function Logout() {
 
           <CardContent>
             <p className="text-center text-xs text-white/30">
-              Protected by Ghostwire
+              Protected resource
             </p>
           </CardContent>
         </Card>

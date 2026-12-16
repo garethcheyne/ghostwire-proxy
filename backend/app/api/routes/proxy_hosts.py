@@ -35,6 +35,7 @@ from app.schemas.proxy_host import (
     UpstreamServerUpdate,
     UpstreamServerUpsert,
 )
+from app.services import upstream_lookup
 from app.services.load_balancing import check_lb_rules
 from app.services.openresty_service import (
     backup_configs,
@@ -169,6 +170,9 @@ async def _validate_and_apply(db: AsyncSession, remove_config_ids: list[str] | N
 
     # 5. Only now is the change real
     await db.commit()
+
+    # The traffic logger's in-memory upstream map must see added/moved/removed servers.
+    upstream_lookup.invalidate()
 
     # Invalidate cached list responses so the UI sees fresh data
     # without waiting for the 15s TTL.

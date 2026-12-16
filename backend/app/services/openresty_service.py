@@ -94,7 +94,8 @@ def _safe_id(id_str: str) -> str:
     return id_str.replace('-', '_')
 
 
-# The Ghostwire welcome page, as the body of a `location` block. Served by the
+# The welcome page, as the body of a `location` block. Deliberately unbranded:
+# it is what anyone gets for a hostname with no site, so it names no software. Served by the
 # default site and, when chosen, to visitors an IP access list blocks.
 _WELCOME_PAGE = [
     "        default_type text/html;",
@@ -103,7 +104,7 @@ _WELCOME_PAGE = [
     "<head>",
     "    <meta charset=\"UTF-8\">",
     "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">",
-    "    <title>Ghostwire Proxy</title>",
+    "    <title>Site not configured</title>",
     "    <style>",
     "        * { margin: 0; padding: 0; box-sizing: border-box; }",
     "        body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;",
@@ -113,17 +114,13 @@ _WELCOME_PAGE = [
     "        .icon { font-size: 4rem; margin-bottom: 1.5rem; }",
     "        h1 { font-size: 1.75rem; font-weight: 700; color: #22d3ee; margin-bottom: 0.5rem; }",
     "        p { color: #94a3b8; line-height: 1.6; }",
-    "        .badge { display: inline-block; margin-top: 1.5rem; padding: 0.5rem 1rem;",
-    "                 background: rgba(34,211,238,0.1); color: #22d3ee; border-radius: 9999px;",
-    "                 font-size: 0.875rem; border: 1px solid rgba(34,211,238,0.2); }",
     "    </style>",
     "</head>",
     "<body>",
     "    <div class=\"card\">",
     "        <div class=\"icon\">&#128737;</div>",
-    "        <h1>Ghostwire Proxy</h1>",
-    "        <p>This server is powered by Ghostwire Proxy. If you are seeing this page, no site has been configured for this hostname yet.</p>",
-    "        <div class=\"badge\">Reverse Proxy Active</div>",
+    "        <h1>Site not configured</h1>",
+    "        <p>No site has been configured for this hostname yet.</p>",
     "    </div>",
     "</body>",
     "</html>';",
@@ -853,18 +850,21 @@ async def write_certificate_files(cert: Certificate) -> None:
     await write_text(key_path, key_content, private=True)
 
 
-def ensure_default_certificate() -> None:
+def ensure_default_certificate() -> bool:
     """Create the self-signed fallback certificate the default site serves on 443.
 
     `_default.conf` (and the kill switch) point at default.crt/default.key. On a
     fresh install nothing had created them, so every `nginx -t` failed and no
-    proxy host could be saved. Existing files are never touched.
+    proxy host could be saved. Existing files are kept, except one that names the
+    proxy software (older installs made it with O=Ghostwire, then
+    CN=ghostwire-proxy-default): anyone can fetch this certificate by connecting
+    with an unknown hostname, so it must not say what is answering.
     """
     cert_dir = settings.certificates_path
     crt = os.path.join(cert_dir, "default.crt")
     key = os.path.join(cert_dir, "default.key")
-    if os.path.exists(crt) and os.path.exists(key):
-        return
+    if os.path.exists(crt) and os.path.exists(key) and not _names_the_software(crt):
+        return False
     from datetime import datetime, timedelta
 
     from cryptography import x509
@@ -874,7 +874,7 @@ def ensure_default_certificate() -> None:
 
     os.makedirs(cert_dir, exist_ok=True)
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ghostwire-proxy-default")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
     now = datetime.now(UTC)
     cert = (
         x509.CertificateBuilder()
@@ -887,7 +887,9 @@ def ensure_default_certificate() -> None:
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .sign(private_key, hashes.SHA256())
     )
-    with open(key, "wb") as f:
+    # Written beside the old pair and swapped in, so nginx never sees a key that
+    # doesn't match its certificate.
+    with open(key + ".new", "wb") as f:
         f.write(
             private_key.private_bytes(
                 serialization.Encoding.PEM,
@@ -895,10 +897,26 @@ def ensure_default_certificate() -> None:
                 serialization.NoEncryption(),
             )
         )
-    os.chmod(key, 0o600)
-    with open(crt, "wb") as f:
+    os.chmod(key + ".new", 0o600)
+    with open(crt + ".new", "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
+    os.replace(key + ".new", key)
+    os.replace(crt + ".new", crt)
     logger.info("Created the self-signed default certificate for the default site")
+    return True
+
+
+def _names_the_software(crt_path: str) -> bool:
+    """True if the certificate's subject or issuer mentions Ghostwire."""
+    from cryptography import x509
+
+    try:
+        with open(crt_path, "rb") as f:
+            cert = x509.load_pem_x509_certificate(f.read())
+    except (OSError, ValueError):
+        return False  # unreadable: leave it alone rather than replace a cert we don't understand
+    names = (cert.subject.rfc4514_string() + "," + cert.issuer.rfc4514_string()).lower()
+    return "ghostwire" in names
 
 
 async def generate_default_site_config(db: AsyncSession) -> str:

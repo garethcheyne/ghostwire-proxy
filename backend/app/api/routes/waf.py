@@ -337,37 +337,32 @@ async def get_threats_by_host(
     """Get threat events grouped by host with category breakdown."""
     since = datetime.now(UTC) - timedelta(days=days)
 
-    # Threats per host
-    host_result = await db.execute(
-        select(
-            ThreatEvent.host,
-            func.count(ThreatEvent.id).label("count"),
-        )
-        .where(and_(ThreatEvent.host.isnot(None), ThreatEvent.timestamp >= since))
-        .group_by(ThreatEvent.host)
-        .order_by(func.count(ThreatEvent.id).desc())
-        .limit(15)
-    )
-    hosts = host_result.all()
-
-    result = []
-    for host, count in hosts:
-        # Category breakdown per host
-        cat_result = await db.execute(
+    # One GROUP BY (host, category); host totals and the top 15 hosts are summed here.
+    rows = (
+        await db.execute(
             select(
+                ThreatEvent.host,
                 ThreatEvent.category,
                 func.count(ThreatEvent.id).label("count"),
             )
-            .where(and_(ThreatEvent.host == host, ThreatEvent.timestamp >= since))
-            .group_by(ThreatEvent.category)
-            .order_by(func.count(ThreatEvent.id).desc())
+            .where(and_(ThreatEvent.host.isnot(None), ThreatEvent.timestamp >= since))
+            .group_by(ThreatEvent.host, ThreatEvent.category)
         )
-        categories = {row[0]: row[1] for row in cat_result.all()}
+    ).all()
+
+    per_host: dict[str, list[tuple[str | None, int]]] = {}
+    for host, category, count in rows:
+        per_host.setdefault(host, []).append((category, count))
+    totals = sorted(((sum(c for _, c in cats), host) for host, cats in per_host.items()), key=lambda t: -t[0])
+
+    result = []
+    for total, host in totals[:15]:
+        cats = sorted(per_host[host], key=lambda t: -t[1])
         result.append(
             {
                 "host": host,
-                "total": count,
-                "categories": categories,
+                "total": total,
+                "categories": dict(cats),
             }
         )
 

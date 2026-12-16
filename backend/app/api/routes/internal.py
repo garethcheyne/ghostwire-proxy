@@ -1,5 +1,6 @@
 """Internal API endpoints for nginx/Lua and updater integration."""
 
+import asyncio
 import hmac
 import logging
 import os
@@ -116,18 +117,15 @@ async def log_traffic(
 
     # Which backend answered: nginx lists every server it tried, in order, and
     # the last one produced the response.
-    from app.models.proxy_host import UpstreamServer
     from app.services.upstream_log import ADDR_MAX, match_upstream_server, parse_upstream
+    from app.services.upstream_lookup import servers_for
 
     upstream = parse_upstream(data.upstream_addr, data.upstream_status, data.upstream_response_time)
     upstream_time = upstream.final_time_ms
     upstream_server_id = None
     if upstream.final_addr:
-        servers = (
-            (await db.execute(select(UpstreamServer).where(UpstreamServer.proxy_host_id == proxy_host_id)))
-            .scalars()
-            .all()
-        )
+        # (id, host, port) per host, cached in memory: no query per request.
+        servers = await servers_for(db, proxy_host_id)
         if servers:
             upstream_server_id = await match_upstream_server(upstream.final_addr, servers)
 
@@ -444,6 +442,10 @@ async def log_honeypot_hit(
 
     action = "logged"
 
+    # A hit is a log row: don't wait for the WAL flush, including for the commit
+    # record_threat_event makes part-way through (see _async_commit).
+    await db.execute(text("SET LOCAL synchronous_commit TO OFF"))
+
     # Record the hit
     hit = HoneypotHit(
         trap_id=data.trap_id,
@@ -488,29 +490,52 @@ async def log_honeypot_hit(
         country_name=data.country_name,
     )
 
-    # Auto-enrich the IP in the background
-    try:
-        from app.models.setting import Setting
-        from app.services.enrichment_service import enrich_ip
-
-        abuseipdb_key = None
-        setting_result = await db.execute(select(Setting).where(Setting.key == "abuseipdb_api_key"))
-        setting = setting_result.scalar_one_or_none()
-        if setting and setting.value:
-            abuseipdb_key = setting.value
-
-        await enrich_ip(db, data.client_ip, abuseipdb_key=abuseipdb_key)
-    except Exception as e:
-        logger.warning("IP enrichment failed for %s: %s", data.client_ip, e)
-
     # Update hit action
     if data.auto_block:
         hit.action_taken = "blocked"
         action = "blocked"
 
-    await db.commit()
+    await _async_commit(db)
+
+    # Enrich the IP (ip-api, reverse DNS, AbuseIPDB: up to ~10 s) after the hit is
+    # saved, on its own session, so the Lua caller never waits on it.
+    _spawn_enrichment(data.client_ip)
 
     return {"status": action, "ip": data.client_ip}
+
+
+# Background enrichment tasks: held here so they aren't garbage-collected mid-run,
+# and the IPs in flight, so a burst of hits from one address enriches it once.
+_background_tasks: set[asyncio.Task] = set()
+_enriching_ips: set[str] = set()
+
+
+def _spawn_enrichment(ip: str | None) -> None:
+    if not ip or ip in _enriching_ips:
+        return
+    _enriching_ips.add(ip)
+    task = asyncio.create_task(_enrich_in_background(ip))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def _enrich_in_background(ip: str) -> None:
+    """Enrich ``ip`` on a fresh session. Logs failures; never raises."""
+    try:
+        from app.core.database import AsyncSessionLocal
+        from app.models.setting import Setting
+        from app.services.enrichment_service import enrich_ip
+
+        async with AsyncSessionLocal() as session:
+            setting = (
+                await session.execute(select(Setting).where(Setting.key == "abuseipdb_api_key"))
+            ).scalar_one_or_none()
+            abuseipdb_key = setting.value if setting and setting.value else None
+            await enrich_ip(session, ip, abuseipdb_key=abuseipdb_key)
+    except Exception as e:
+        logger.warning("IP enrichment failed for %s: %s", ip, e)
+    finally:
+        _enriching_ips.discard(ip)
 
 
 # ============================================================================

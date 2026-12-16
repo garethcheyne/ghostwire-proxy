@@ -238,7 +238,7 @@ def _dimension_filters(f: TrafficFilters, p: _Params, *, rollup: bool) -> list[s
         if hosts:
             parts.append(f"{up_host} = ANY(CAST({p.add(hosts)} AS text[]))")
         if exact:
-            # The host-part comparison lets the raw side use the expression index.
+            # The host-part comparison narrows the raw side before the exact match.
             parts.append(
                 f"({up_host} = ANY(CAST({p.add([host_of(b) for b in exact])} AS text[])) "
                 f"AND {up} = ANY(CAST({p.add(exact)} AS text[])))"

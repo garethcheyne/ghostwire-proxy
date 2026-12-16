@@ -1,14 +1,14 @@
--- Ghostwire Proxy - Branded Block Page
--- Returns styled HTML block pages with incident reference numbers
+-- Ghostwire Proxy - block page
+-- Returns styled HTML block pages with incident reference numbers. Deliberately unbranded:
+-- nothing a visitor sees names the proxy software (no logo, product name or "GW-" ids).
 
 local _M = {}
-local logo_data = require "logo_data"
 
 -- Generate a unique incident reference from timestamp + random
 local function generate_incident_id()
     local t = ngx.now() * 1000
     local r = math.random(1000, 9999)
-    return string.format("GW-%s-%04d", string.format("%012.0f", t), r)
+    return string.format("INC-%s-%04d", string.format("%012.0f", t), r)
 end
 
 -- Map category to human-friendly reason and description
@@ -30,12 +30,7 @@ local function get_reason_info(category, message)
     return message or "Security Policy Violation", "The request was blocked by the web application firewall."
 end
 
--- Logo image tag using base64-encoded PNG
-local function get_logo_img()
-    return '<img src="' .. logo_data.data_uri .. '" alt="Ghostwire" class="logo-img" width="56" height="56">'
-end
-
--- Render the branded block page HTML
+-- Render the block page HTML
 local function render_page(opts)
     local status_code = opts.status or 403
     local category = opts.category or "blocked"
@@ -84,7 +79,7 @@ local function render_page(opts)
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>%s | Ghostwire</title>
+<title>%s</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 @keyframes fadeIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
@@ -100,20 +95,6 @@ body{
     radial-gradient(circle at 20%% 80%%,rgba(34,211,238,0.03) 0%%,transparent 40%%);
 }
 .page{max-width:520px;width:100%%;animation:fadeIn .5s ease-out}
-
-.logo-row{display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:32px}
-.logo-ghost{animation:float 4s ease-in-out infinite;position:relative}
-.logo-ghost::after{
-  content:'';position:absolute;inset:-8px;border-radius:50%%;
-  background:radial-gradient(circle,rgba(34,211,238,0.25) 0%%,transparent 70%%);
-  z-index:-1;animation:pulse 3s ease-in-out infinite;
-}
-.logo-img{
-  filter:brightness(0) saturate(100%%) invert(71%%) sepia(53%%) saturate(425%%) hue-rotate(162deg) brightness(95%%) contrast(92%%);
-  display:block;
-}
-.logo-text{font-size:20px;font-weight:700;letter-spacing:-.3px}
-.logo-text span{background:linear-gradient(135deg,#22d3ee,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
 
 .card{
   background:rgba(15,23,42,0.8);
@@ -202,9 +183,6 @@ body{
   padding:16px 24px;
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
 }
-.footer-brand{display:flex;align-items:center;gap:8px}
-.footer-logo{opacity:.5;filter:brightness(0) saturate(100%%) invert(71%%) sepia(53%%) saturate(425%%) hue-rotate(162deg) brightness(95%%) contrast(92%%)}
-.footer-text{font-size:12px;color:#475569;font-weight:500}
 .footer-ray{
   font-size:11px;color:#334155;
   font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
@@ -219,11 +197,6 @@ body{
 </head>
 <body>
 <div class="page">
-
-  <div class="logo-row">
-    <div class="logo-ghost">%s</div>
-    <div class="logo-text"><span>Ghostwire</span></div>
-  </div>
 
   <div class="card">
     <div class="status-bar">
@@ -260,10 +233,6 @@ body{
     <div class="divider"></div>
 
     <div class="footer">
-      <div class="footer-brand">
-        <img src="%s" alt="" class="footer-logo" width="18" height="18">
-        <span class="footer-text">Protected by Ghostwire Proxy</span>
-      </div>
       <span class="footer-ray">%s</span>
     </div>
   </div>
@@ -289,9 +258,6 @@ body{
         accent,
         -- pill bg, pill color
         accent_rgb, accent,
-        -- ghost SVG logo
-        -- ghost logo img
-        get_logo_img(),
         -- status label, status code
         status_label, status_code,
         -- reason title, reason desc
@@ -300,8 +266,6 @@ body{
         retry_html,
         -- details
         incident_id, client_ip, host, timestamp,
-        -- footer logo
-        logo_data.data_uri,
         -- ray id
         ray_id
     )

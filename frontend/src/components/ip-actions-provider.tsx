@@ -1,11 +1,15 @@
 'use client'
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 
 import { closeAllModals } from '@/components/ui/modal'
-import { KnownIpQuickAdd } from '@/components/known-ip-quick-add'
-import { IpReport } from '@/components/ip-report'
 import { useKnownIpMap, type KnownIpLabel } from '@/lib/queries/known-ips'
+
+// Both open only on demand (from an IP's hover card), and this provider sits in the dashboard
+// layout, so loading them statically put recharts (IpReport's chart) in every page's bundle.
+const KnownIpQuickAdd = dynamic(() => import('@/components/known-ip-quick-add'), { ssr: false })
+const IpReport = dynamic(() => import('@/components/ip-report'), { ssr: false })
 
 interface IpActions {
   labelIp: (ip: string) => void

@@ -125,7 +125,9 @@ def upgrade() -> None:
     for key, (value, description) in DEFAULT_SETTINGS.items():
         op.execute(
             sa.text(
-                "INSERT INTO settings (key, value, description) VALUES (:k, :v, :d) "
+                # updated_at too: the column has no server default, and the settings list
+                # (GET /api/settings/) refused rows without one.
+                "INSERT INTO settings (key, value, description, updated_at) VALUES (:k, :v, :d, now()) "
                 "ON CONFLICT (key) DO NOTHING"
             ).bindparams(k=key, v=value, d=description)
         )

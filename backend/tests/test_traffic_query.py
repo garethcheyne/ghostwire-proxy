@@ -57,6 +57,11 @@ def _log(
 
 @pytest.fixture
 async def traffic(db_session):
+    return await make_traffic(db_session)
+
+
+async def make_traffic(db_session):
+    """Two hosts' requests over three days (also used by test_slow_page_fixes)."""
     a = ProxyHost(
         id=str(uuid.uuid4()),
         domain_names=["a.example.test"],

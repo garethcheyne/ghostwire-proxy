@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
 import dynamic from 'next/dynamic'
+import { useQuery } from '@tanstack/react-query'
 import {
+  Map as MapIcon,
   Shield,
   ShieldAlert,
   ShieldBan,
@@ -28,8 +30,12 @@ import {
 import api from '@/lib/api'
 import { IpAddress } from '@/components/ip-address'
 import { StatCard } from '@/components/stat-card'
-import { ContentSkeleton, LoadError } from '@/components/load-state'
-import { usePageData } from '@/lib/use-page-data'
+import { LoadError } from '@/components/load-state'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useAuthErrors } from '@/lib/queries/dashboard'
+import { useWafEvents } from '@/lib/queries/waf'
+import { analyticsKeys } from '@/lib/queries/keys'
 
 const GeoHeatmap = dynamic(() => import('@/components/geo-heatmap'), { ssr: false })
 
@@ -42,41 +48,6 @@ interface ThreatStats {
   top_categories: Array<{ category: string; count: number }>
   top_actors: Array<{ ip: string; score: number; events: number; status: string }>
   severity_breakdown: Record<string, number>
-}
-
-interface AuthErrors {
-  summary: {
-    total_401: number
-    total_403: number
-    failed_logins: number
-  }
-  recent_events: Array<{
-    timestamp: string
-    ip: string
-    status: number
-    method: string
-    uri: string
-    host: string
-    country: string | null
-  }>
-  top_offenders: Array<{
-    ip: string
-    count: number
-    last_seen: string
-  }>
-}
-
-interface ThreatEvent {
-  id: string
-  timestamp: string
-  client_ip: string
-  category: string
-  severity: string
-  rule_name: string | null
-  request_method: string
-  request_uri: string
-  host: string
-  blocked: boolean
 }
 
 interface HostThreatData {
@@ -118,35 +89,30 @@ interface SecurityTabProps {
 }
 
 export function SecurityTab({ period }: SecurityTabProps) {
-  const [stats, setStats] = useState<ThreatStats | null>(null)
-  const [authErrors, setAuthErrors] = useState<AuthErrors | null>(null)
-  const [recentEvents, setRecentEvents] = useState<ThreatEvent[]>([])
-  const [hostThreats, setHostThreats] = useState<HostThreatData[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-
   const days = period === '24h' ? 1 : period === '7d' ? 7 : period === '30d' ? 30 : 90
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true)
-    try {
-      const [statsRes, authRes, eventsRes, hostRes] = await Promise.all([
-        api.get('/api/waf/stats'),
-        api.get(`/api/analytics/auth-errors?period=${period}`),
-        api.get('/api/waf/events?limit=10'),
-        api.get(`/api/waf/threats/by-host?days=${days}`),
-      ])
-      setStats(statsRes.data)
-      setAuthErrors(authRes.data)
-      setRecentEvents(eventsRes.data)
-      setHostThreats(hostRes.data)
-    } catch (error) {
-      console.error('Failed to fetch security data:', error)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [period, days])
+  // One query per section, so a slow endpoint (auth errors over 90 days) or a failed one only
+  // holds up or blanks its own section.
+  const statsQuery = useQuery({
+    queryKey: analyticsKeys.security('waf-stats', 'all'),
+    queryFn: async () => (await api.get<ThreatStats>('/api/waf/stats')).data,
+  })
+  const hostsQuery = useQuery({
+    queryKey: analyticsKeys.security('threats-by-host', String(days)),
+    queryFn: async () =>
+      (await api.get<HostThreatData[]>(`/api/waf/threats/by-host?days=${days}`)).data,
+  })
+  const authQuery = useAuthErrors(period)
+  const eventsQuery = useWafEvents({ limit: 10 })
 
-  usePageData(fetchData, [period])
+  const stats = statsQuery.data ?? null
+  const authErrors = authQuery.data ?? null
+  const recentEvents = eventsQuery.data ?? []
+  const hostThreats = hostsQuery.data ?? []
+
+  // The map runs two more aggregate scans and loads Leaflet, and sits at the bottom of the tab:
+  // only when asked for.
+  const [showMap, setShowMap] = useState(false)
 
   const formatNumber = (num: number) => {
     if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
@@ -154,15 +120,7 @@ export function SecurityTab({ period }: SecurityTabProps) {
     return num.toString()
   }
 
-  if (isLoading && !stats) {
-    return <ContentSkeleton stats={5} rows={3} />
-  }
-
-  if (!stats) {
-    return <LoadError what="security analytics" onRetry={fetchData} />
-  }
-
-  const severityData = Object.entries(stats.severity_breakdown)
+  const severityData = Object.entries(stats?.severity_breakdown ?? {})
     .filter(([, v]) => v > 0)
     .map(([name, value]) => ({
       name: name.charAt(0).toUpperCase() + name.slice(1),
@@ -170,7 +128,7 @@ export function SecurityTab({ period }: SecurityTabProps) {
       color: SEVERITY_COLORS[name] || '#6b7280',
     }))
 
-  const categoryData = stats.top_categories
+  const categoryData = (stats?.top_categories ?? [])
     .filter(c => c.count > 0)
     .map(c => ({
       category: c.category.replace(/_/g, ' '),
@@ -195,6 +153,22 @@ export function SecurityTab({ period }: SecurityTabProps) {
 
   return (
     <div className="space-y-6">
+      {!stats ? (
+        statsQuery.isPending ? (
+          <div className="space-y-6" aria-busy="true" aria-label="Loading threat statistics">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+              {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24 rounded-xl sm:h-32" />)}
+            </div>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <Skeleton className="h-[290px] rounded-xl" />
+              <Skeleton className="h-[290px] rounded-xl" />
+            </div>
+          </div>
+        ) : (
+          <LoadError what="threat statistics" onRetry={() => { void statsQuery.refetch() }} />
+        )
+      ) : (
+      <>
       {/* Threat Stats Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
         <StatCard title="Total Threats" value={formatNumber(stats.total_events)} icon={Shield} description="all time" />
@@ -287,9 +261,15 @@ export function SecurityTab({ period }: SecurityTabProps) {
           )}
         </div>
       </div>
+      </>
+      )}
 
       {/* Hosts Under Attack */}
-      {hostChartData.length > 0 && (
+      {hostsQuery.isPending ? (
+        <Skeleton className="h-[300px] rounded-xl" aria-label="Loading most targeted hosts" />
+      ) : hostsQuery.isError && !hostsQuery.data ? (
+        <LoadError what="most targeted hosts" onRetry={() => { void hostsQuery.refetch() }} />
+      ) : hostChartData.length > 0 && (
         <div className="rounded-xl border border-border bg-card p-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
@@ -342,7 +322,13 @@ export function SecurityTab({ period }: SecurityTabProps) {
       {/* Auth Errors & Top Threat Actors */}
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Auth Errors */}
-        {authErrors && (
+        {!authErrors ? (
+          authQuery.isPending ? (
+            <Skeleton className="h-[280px] rounded-xl" aria-label="Loading authentication errors" />
+          ) : (
+            <LoadError what="authentication errors" onRetry={() => { void authQuery.refetch() }} />
+          )
+        ) : (
           <div className="rounded-xl border border-border bg-card p-6">
             <div className="flex items-center gap-2 mb-4">
               <Ban className="h-5 w-5 text-muted-foreground" />
@@ -383,7 +369,17 @@ export function SecurityTab({ period }: SecurityTabProps) {
             <ShieldAlert className="h-5 w-5 text-muted-foreground" />
             <h3 className="font-semibold">Top Threat Actors</h3>
           </div>
-          {stats.top_actors.length === 0 ? (
+          {!stats ? (
+            statsQuery.isPending ? (
+              <div className="space-y-3" aria-busy="true">
+                {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-5" />)}
+              </div>
+            ) : (
+              <div className="flex h-32 items-center justify-center text-muted-foreground text-sm">
+                Couldn&apos;t load threat actors
+              </div>
+            )
+          ) : stats.top_actors.length === 0 ? (
             <div className="flex h-32 items-center justify-center text-muted-foreground text-sm">
               No threat actors detected
             </div>
@@ -422,7 +418,13 @@ export function SecurityTab({ period }: SecurityTabProps) {
             View all →
           </a>
         </div>
-        {recentEvents.length === 0 ? (
+        {eventsQuery.isPending ? (
+          <div className="space-y-2" aria-busy="true" aria-label="Loading recent threat events">
+            {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-8" />)}
+          </div>
+        ) : eventsQuery.isError && !eventsQuery.data ? (
+          <LoadError what="recent threat events" onRetry={() => { void eventsQuery.refetch() }} />
+        ) : recentEvents.length === 0 ? (
           <div className="flex h-24 items-center justify-center text-muted-foreground text-sm">
             <ShieldCheck className="h-5 w-5 mr-2" />
             No recent threats
@@ -478,9 +480,9 @@ export function SecurityTab({ period }: SecurityTabProps) {
                     </td>
                     <td className="px-3 py-2">
                       <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${
-                        event.blocked ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400'
+                        event.action_taken === 'blocked' ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400'
                       }`}>
-                        {event.blocked ? 'Blocked' : 'Logged'}
+                        {event.action_taken === 'blocked' ? 'Blocked' : 'Logged'}
                       </span>
                     </td>
                   </tr>
@@ -493,8 +495,19 @@ export function SecurityTab({ period }: SecurityTabProps) {
 
       {/* Threat Geographic Map */}
       <div className="rounded-xl border border-border bg-card p-6">
-        <h3 className="font-semibold mb-4">Threat Origin Heatmap</h3>
-        <GeoHeatmap days={days} showThreats />
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="font-semibold">Threat Origin Heatmap</h3>
+          {!showMap && (
+            <Button variant="outline" onClick={() => setShowMap(true)}>
+              <MapIcon /> Show map
+            </Button>
+          )}
+        </div>
+        {showMap && (
+          <div className="mt-4">
+            <GeoHeatmap days={days} showThreats />
+          </div>
+        )}
       </div>
     </div>
   )

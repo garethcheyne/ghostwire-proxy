@@ -162,6 +162,8 @@ export default function UpdatesPage() {
     }
 
     const interval = setInterval(async () => {
+      // Skip ticks while the tab is hidden; the next visible tick catches up.
+      if (document.hidden) return
       try {
         const response = await api.get(`/api/updates/status/${activeUpdate.id}`)
         setActiveUpdate(response.data)

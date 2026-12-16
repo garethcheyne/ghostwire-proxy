@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import and_, func, literal_column, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin_user, get_current_user
@@ -291,42 +291,33 @@ async def get_ip_report(
 
     since = datetime.now(UTC) - timedelta(days=days)
     base = and_(TrafficLog.client_ip == ip, TrafficLog.timestamp >= since)
+    params = {"ip": ip, "since": since}
 
-    totals = (
+    # Totals, per host, per status and per day in one pass over this IP's rows.
+    # GROUPING(proxy_host_id, status, day) tells the sets apart: 7 = totals,
+    # 3 = per host, 5 = per status, 6 = per day.
+    grouped = (
         await db.execute(
-            select(
-                func.count(TrafficLog.id).label("requests"),
-                func.min(TrafficLog.timestamp).label("first_seen"),
-                func.max(TrafficLog.timestamp).label("last_seen"),
-                func.sum(TrafficLog.bytes_sent).label("bytes_sent"),
-                func.sum(TrafficLog.bytes_received).label("bytes_received"),
-                func.count(func.distinct(TrafficLog.request_uri)).label("unique_paths"),
-                func.count(func.distinct(TrafficLog.proxy_host_id)).label("hosts_touched"),
-                func.avg(TrafficLog.response_time)
-                .filter(TrafficLog.is_streaming.isnot(True))
-                .label("avg_response_time"),
-                func.count(func.nullif(TrafficLog.status >= 400, False)).label("errors"),
-                func.count(func.nullif(TrafficLog.is_bot.is_(True), False)).label("bot_requests"),
-            ).where(base)
-        )
-    ).one()
-
-    host_names = {h.id: (h.domain_names or [h.id])[0] for h in (await db.execute(select(ProxyHost))).scalars().all()}
-
-    per_host = (
-        await db.execute(
-            select(
-                TrafficLog.proxy_host_id,
-                func.count(TrafficLog.id).label("requests"),
-                func.max(TrafficLog.timestamp).label("last_seen"),
-                func.count(func.nullif(TrafficLog.status >= 400, False)).label("errors"),
-            )
-            .where(base)
-            .group_by(TrafficLog.proxy_host_id)
-            .order_by(func.count(TrafficLog.id).desc())
-            .limit(25)
+            text(
+                "SELECT GROUPING(proxy_host_id, status, day) AS g, proxy_host_id, status, day, "
+                "count(*) AS requests, min(timestamp) AS first_seen, max(timestamp) AS last_seen, "
+                "sum(bytes_sent) AS bytes_sent, sum(bytes_received) AS bytes_received, "
+                "count(DISTINCT request_uri) AS unique_paths, count(DISTINCT proxy_host_id) AS hosts_touched, "
+                "avg(response_time) FILTER (WHERE is_streaming IS NOT TRUE) AS avg_response_time, "
+                "count(*) FILTER (WHERE status >= 400) AS errors, "
+                "count(*) FILTER (WHERE is_bot IS TRUE) AS bot_requests "
+                "FROM (SELECT proxy_host_id, status, to_char(timestamp, 'YYYY-MM-DD') AS day, timestamp, "
+                "bytes_sent, bytes_received, request_uri, response_time, is_streaming, is_bot "
+                "FROM traffic_logs WHERE client_ip = :ip AND timestamp >= :since) r "
+                "GROUP BY GROUPING SETS ((), (proxy_host_id), (status), (day))"
+            ),
+            params,
         )
     ).all()
+    totals = next((r for r in grouped if r.g == 7), None)
+    per_host = sorted((r for r in grouped if r.g == 3), key=lambda r: -r.requests)[:25]
+    statuses = sorted((r for r in grouped if r.g == 5), key=lambda r: -r.requests)[:15]
+    daily = sorted((r for r in grouped if r.g == 6), key=lambda r: r.day)
 
     top_paths = (
         await db.execute(
@@ -342,37 +333,34 @@ async def get_ip_report(
         )
     ).all()
 
-    statuses = (
-        await db.execute(
-            select(TrafficLog.status, func.count(TrafficLog.id).label("count"))
-            .where(base)
-            .group_by(TrafficLog.status)
-            .order_by(func.count(TrafficLog.id).desc())
-            .limit(15)
-        )
-    ).all()
-
-    # Grouped by ordinal, not by repeating the to_char() expression: asyncpg
-    # binds the format string as a separate parameter each time it appears, so
-    # Postgres does not see the SELECT and GROUP BY expressions as the same one
-    # and rejects the query. Same approach as analytics_service.
-    daily = (
+    recent = (
         await db.execute(
             select(
-                func.to_char(TrafficLog.timestamp, 'YYYY-MM-DD').label("date"),
-                func.count(TrafficLog.id).label("requests"),
+                TrafficLog.timestamp,
+                TrafficLog.proxy_host_id,
+                TrafficLog.request_method,
+                TrafficLog.request_uri,
+                TrafficLog.status,
+                TrafficLog.response_time,
+                TrafficLog.user_agent,
             )
             .where(base)
-            .group_by(literal_column("1"))
-            .order_by(literal_column("1"))
+            .order_by(TrafficLog.timestamp.desc())
+            .limit(50)
         )
     ).all()
 
-    recent = (
-        (await db.execute(select(TrafficLog).where(base).order_by(TrafficLog.timestamp.desc()).limit(50)))
-        .scalars()
-        .all()
-    )
+    # Names only for the hosts this IP touched.
+    wanted = {r.proxy_host_id for r in per_host} | {t.proxy_host_id for t in recent}
+    wanted.discard(None)
+    host_names = {}
+    if wanted:
+        host_names = {
+            hid: (names or [hid])[0]
+            for hid, names in (
+                await db.execute(select(ProxyHost.id, ProxyHost.domain_names).where(ProxyHost.id.in_(wanted)))
+            ).all()
+        }
 
     threats = (
         await db.execute(
@@ -421,16 +409,16 @@ async def get_ip_report(
             else None
         ),
         "totals": {
-            "requests": int(totals.requests or 0),
-            "first_seen": totals.first_seen,
-            "last_seen": totals.last_seen,
-            "bytes_sent": int(totals.bytes_sent or 0),
-            "bytes_received": int(totals.bytes_received or 0),
-            "unique_paths": int(totals.unique_paths or 0),
-            "hosts_touched": int(totals.hosts_touched or 0),
-            "avg_response_time": int(totals.avg_response_time) if totals.avg_response_time else None,
-            "errors": int(totals.errors or 0),
-            "bot_requests": int(totals.bot_requests or 0),
+            "requests": int(totals.requests or 0) if totals else 0,
+            "first_seen": totals.first_seen if totals else None,
+            "last_seen": totals.last_seen if totals else None,
+            "bytes_sent": int(totals.bytes_sent or 0) if totals else 0,
+            "bytes_received": int(totals.bytes_received or 0) if totals else 0,
+            "unique_paths": int(totals.unique_paths or 0) if totals else 0,
+            "hosts_touched": int(totals.hosts_touched or 0) if totals else 0,
+            "avg_response_time": int(totals.avg_response_time) if totals and totals.avg_response_time else None,
+            "errors": int(totals.errors or 0) if totals else 0,
+            "bot_requests": int(totals.bot_requests or 0) if totals else 0,
         },
         "by_host": [
             {
@@ -445,8 +433,8 @@ async def get_ip_report(
         "top_paths": [
             {"uri": r.request_uri, "requests": int(r.requests), "last_status": r.last_status} for r in top_paths
         ],
-        "status_breakdown": [{"status": r.status, "count": int(r.count)} for r in statuses],
-        "daily": [{"date": r.date, "requests": int(r.requests)} for r in daily],
+        "status_breakdown": [{"status": r.status, "count": int(r.requests)} for r in statuses],
+        "daily": [{"date": r.day, "requests": int(r.requests)} for r in daily],
         "threats": [
             {"category": r.category, "severity": r.severity, "count": int(r.count), "last_seen": r.last_seen}
             for r in threats

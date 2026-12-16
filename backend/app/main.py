@@ -202,6 +202,16 @@ async def lifespan(app: FastAPI):
     # Auto-provision admin UI proxy host + SSL cert if NEXTAUTH_URL is an FQDN
     await _auto_provision_admin_proxy()
 
+    # The fallback certificate anyone gets for an unknown hostname: replace one from an older
+    # install that names the software, and have nginx pick it up straight away.
+    try:
+        from app.services.openresty_service import ensure_default_certificate, reload_nginx
+
+        if await asyncio.to_thread(ensure_default_certificate):
+            reload_nginx()
+    except Exception as e:
+        logger.warning(f"Could not check the default certificate: {e}")
+
     # Ghostwire Analytics monitoring settings: held in memory for the telemetry's export threads,
     # reloaded after every save and once a minute (so another worker's save or a restore applies).
     await ghostwire_analytics.refresh()

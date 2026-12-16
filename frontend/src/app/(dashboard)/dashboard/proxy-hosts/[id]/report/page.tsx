@@ -11,6 +11,8 @@ import {
   ShieldAlert,
   TrendingUp,
   TrendingDown,
+  Map as MapIcon,
+  AlertTriangle,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import {
@@ -27,6 +29,7 @@ import {
   Cell,
 } from 'recharts'
 import api from '@/lib/api'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Modal, ModalHeader, ModalTitle, ModalBody, ModalFooter } from '@/components/ui/modal'
 import { PageHeader } from '@/components/page-header'
 import { StatCard } from '@/components/stat-card'
@@ -311,6 +314,8 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
   const [period, setPeriod] = useState('30d')
 
   const [emailOpen, setEmailOpen] = useState(false)
+  // The map is far down the report and runs its own geo queries and Leaflet: only on request.
+  const [showMap, setShowMap] = useState(false)
   const [recipients, setRecipients] = useState('')
   const [sending, setSending] = useState(false)
   const [emailNotice, setEmailNotice] = useState('')
@@ -387,6 +392,10 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
   const resp = report.responses || {}
   const visitors = report.visitors || {}
   const fam = resp.status_families || {}
+  // A section whose query ran out of time comes back empty with degraded: true.
+  const degradedSections = Object.values(report).filter(
+    (s: any) => s && typeof s === 'object' && s.degraded,
+  ).length
 
   // GeoHeatmap works in days; translate the report's period so the map covers
   // the same window as everything else on the page.
@@ -455,6 +464,17 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
             </div>
           }
         />
+
+      {degradedSections > 0 && (
+        <Alert className="print:hidden">
+          <AlertTriangle />
+          <AlertTitle>Some figures took too long to work out</AlertTitle>
+          <AlertDescription>
+            Parts of this report show a dash or are empty because their queries timed out. Try a
+            shorter period, or reload in a few minutes.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Headline */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
@@ -559,9 +579,17 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
         {/* Full width — a world map in a half-width column is unreadable. */}
         <div className="lg:col-span-2">
         <Section title="Where visitors came from" subtitle="Country and city origins for this host">
-          <div className="h-[340px] rounded-lg overflow-hidden border border-border mb-4 print:hidden">
-            <GeoHeatmap proxyHostId={id} days={geoDays} showThreats />
-          </div>
+          {showMap ? (
+            <div className="h-[340px] rounded-lg overflow-hidden border border-border mb-4 print:hidden">
+              <GeoHeatmap proxyHostId={id} days={geoDays} showThreats />
+            </div>
+          ) : (
+            <div className="mb-4 print:hidden">
+              <Button variant="outline" onClick={() => setShowMap(true)}>
+                <MapIcon /> Show map
+              </Button>
+            </div>
+          )}
           <Table
             headers={['Country', 'Requests', 'Visitors', 'Data']}
             align={['left', 'right', 'right', 'right']}

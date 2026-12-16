@@ -479,7 +479,19 @@ async def client_info(
     }
 
 
-# ─── Geo, enrichment (behaviour unchanged) ──────────────────────────────────
+# ─── Geo, enrichment ────────────────────────────────────────────────────────
+
+# More countries than exist (ISO 3166 has 249), so this only guards against junk.
+GEO_COUNTRY_LIMIT = 300
+
+
+def _geo_ttl(days: int) -> int:
+    """5 min for a day, up to 15 min for a month or more."""
+    if days <= 1:
+        return 300
+    if days <= 7:
+        return 600
+    return 900
 
 
 @router.get("/geo/heatmap")
@@ -489,18 +501,29 @@ async def get_geo_heatmap(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get traffic count by country for heatmap visualization."""
-    since = datetime.now(UTC) - timedelta(days=days)
-    query = (
-        select(TrafficLog.country_code, TrafficLog.country_name, func.count(TrafficLog.id).label("count"))
-        .where(TrafficLog.country_code.isnot(None), TrafficLog.timestamp >= since)
-        .group_by(TrafficLog.country_code, TrafficLog.country_name)
-        .order_by(func.count(TrafficLog.id).desc())
-    )
-    if proxy_host_id:
-        query = query.where(TrafficLog.proxy_host_id == proxy_host_id)
-    rows = (await db.execute(query)).all()
-    return [{"country_code": r[0], "country_name": r[1] or r[0], "count": r[2]} for r in rows]
+    """Get traffic count by country for heatmap visualization.
+
+    A raw GROUP BY over the window, so it is cached (longer for longer windows)
+    and time-limited.
+    """
+
+    async def _compute() -> list[dict]:
+        since = datetime.now(UTC) - timedelta(days=days)
+        query = (
+            select(TrafficLog.country_code, TrafficLog.country_name, func.count(TrafficLog.id).label("count"))
+            .where(TrafficLog.country_code.isnot(None), TrafficLog.timestamp >= since)
+            .group_by(TrafficLog.country_code, TrafficLog.country_name)
+            .order_by(func.count(TrafficLog.id).desc())
+            .limit(GEO_COUNTRY_LIMIT)
+        )
+        if proxy_host_id:
+            query = query.where(TrafficLog.proxy_host_id == proxy_host_id)
+        await tq._raw_timeout(db)
+        rows = (await db.execute(query)).all()
+        return [{"country_code": r[0], "country_name": r[1] or r[0], "count": r[2]} for r in rows]
+
+    key = f"traffic:geo:countries:{proxy_host_id or 'all'}:{days}"
+    return await cached_json(key, ttl=_geo_ttl(days), producer=_compute)
 
 
 @router.get("/geo/city-heatmap")
@@ -510,7 +533,19 @@ async def get_city_heatmap(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get traffic aggregated by city with lat/lon from IP enrichment data."""
+    """Get traffic aggregated by city with lat/lon from IP enrichment data.
+
+    Cached and time-limited like the country heatmap.
+    """
+
+    async def _compute() -> list[dict]:
+        return await _city_heatmap(db, proxy_host_id, days)
+
+    key = f"traffic:geo:cities:{proxy_host_id or 'all'}:{days}"
+    return await cached_json(key, ttl=_geo_ttl(days), producer=_compute)
+
+
+async def _city_heatmap(db: AsyncSession, proxy_host_id: str | None, days: int) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=days)
     base_filter = [
         TrafficLog.timestamp >= since,
@@ -541,6 +576,7 @@ async def get_city_heatmap(
         .order_by(func.count(TrafficLog.id).desc())
         .limit(200)
     )
+    await tq._raw_timeout(db)
     result = await db.execute(query)
     return [
         {

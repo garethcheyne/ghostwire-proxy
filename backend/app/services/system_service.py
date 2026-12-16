@@ -6,6 +6,7 @@ Docker containers, and database.
 import asyncio
 import logging
 import os
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import AsyncSessionLocal
 from app.models.system_metrics import SystemMetrics
 from app.models.traffic_log import TrafficLog
+from app.services import traffic_query as tq
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,16 @@ except ImportError:
     DOCKER_AVAILABLE = False
     logger.info("Docker SDK not available - container metrics will be limited")
 
+# /api/system/status is polled by every open System page; one snapshot serves
+# them all for this long.
+STATUS_CACHE_TTL = 15.0
+
+# Tables whose (estimated) row counts the System page shows.
+COUNTED_TABLES = ("traffic_logs", "proxy_hosts", "certificates", "users")
+
+# /api/system/metrics returns at most about this many points per series.
+METRICS_MAX_POINTS = 300
+
 
 class SystemMonitorService:
     """Service for collecting and storing system metrics."""
@@ -36,6 +48,15 @@ class SystemMonitorService:
         self._docker_client = None
         self._last_network_counters = None
         self._last_network_time = None
+        self._status_cache: tuple[float, dict] | None = None
+        # (event loop, lock): one refresh at a time; rebuilt if the loop changes (tests).
+        self._status_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+        # cpu_percent(interval=None) reports usage since the previous call; this
+        # first call only primes it, so later calls never block the event loop.
+        try:
+            psutil.cpu_percent(interval=None)
+        except Exception:
+            logger.debug("Could not prime cpu_percent", exc_info=True)
 
     @property
     def docker_client(self):
@@ -50,21 +71,40 @@ class SystemMonitorService:
                 return None
         return self._docker_client
 
-    async def get_system_status(self) -> dict:
-        """Get current system status including all services."""
+    async def get_system_status(self, *, use_cache: bool = True) -> dict:
+        """Get current system status including all services.
+
+        Served from a snapshot up to STATUS_CACHE_TTL seconds old, so several
+        pages polling at once cost one set of checks.
+        """
+        if use_cache:
+            cached = self._status_cache
+            if cached and time.monotonic() - cached[0] < STATUS_CACHE_TTL:
+                return cached[1]
+            loop = asyncio.get_running_loop()
+            if self._status_lock is None or self._status_lock[0] is not loop:
+                self._status_lock = (loop, asyncio.Lock())
+            async with self._status_lock[1]:
+                cached = self._status_cache
+                if cached and time.monotonic() - cached[0] < STATUS_CACHE_TTL:
+                    return cached[1]
+                status = await self._build_system_status()
+                self._status_cache = (time.monotonic(), status)
+                return status
+        return await self._build_system_status()
+
+    async def _build_system_status(self) -> dict:
         now = datetime.now(UTC)
 
-        # Get service health
-        services = await self._get_services_health()
+        # Independent checks: run them side by side.
+        services, containers, db_stats = await asyncio.gather(
+            self._get_services_health(),
+            self._get_container_info(),
+            self._get_database_stats(),
+        )
 
-        # Get resource metrics
+        # Non-blocking (cpu_percent was primed in __init__).
         resources = self._get_resource_metrics()
-
-        # Get container info
-        containers = await self._get_container_info()
-
-        # Get database stats
-        db_stats = await self._get_database_stats()
 
         return {
             "timestamp": now.isoformat(),
@@ -155,7 +195,7 @@ class SystemMonitorService:
     def _get_resource_metrics(self) -> dict:
         """Get current system resource metrics."""
         # CPU
-        cpu_percent = psutil.cpu_percent(interval=0.1)
+        cpu_percent = psutil.cpu_percent(interval=None)
         cpu_count = psutil.cpu_count()
 
         # Memory
@@ -345,14 +385,9 @@ class SystemMonitorService:
                 )
                 connections = conn_result.scalar() or 0
 
-                # Get table counts
-                table_counts = {}
-                for table in ["traffic_logs", "proxy_hosts", "certificates", "users"]:
-                    try:
-                        count_result = await session.execute(text(f"SELECT count(*) FROM {table}"))  # noqa: S608  table name from a fixed list in this module
-                        table_counts[table] = count_result.scalar() or 0
-                    except Exception:
-                        logger.debug("Could not count rows in %s", table, exc_info=True)
+                # Row counts are estimates from the statistics, not count(*):
+                # counting traffic_logs means reading the whole table on every poll.
+                table_counts = await self._estimated_row_counts(session)
 
                 return {
                     "size_bytes": db_size,
@@ -362,6 +397,31 @@ class SystemMonitorService:
         except Exception as e:
             logger.warning(f"Could not get database stats: {e}")
             return {"error": str(e)}
+
+    async def _estimated_row_counts(self, session: AsyncSession) -> dict:
+        """Live-row estimates: the statistics collector's n_live_tup (kept current on
+        every insert/delete), else the planner's reltuples (-1 = never analysed)."""
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT c.relname, s.n_live_tup, c.reltuples FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid "
+                    "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') "
+                    "AND c.relname = ANY(CAST(:names AS text[]))"
+                ),
+                {"names": list(COUNTED_TABLES)},
+            )
+        ).all()
+        found = {}
+        for name, live, reltuples in rows:
+            if live is not None and live > 0:
+                found[name] = int(live)
+            elif reltuples is not None and reltuples >= 0:
+                found[name] = int(reltuples)
+            else:
+                found[name] = int(live or 0)
+        return {t: found[t] for t in COUNTED_TABLES if t in found}
 
     async def get_metrics_history(self, period: str = "24h", db: AsyncSession = None) -> list:
         """Get historical system metrics."""
@@ -376,13 +436,55 @@ class SystemMonitorService:
         delta = period_map.get(period, timedelta(hours=24))
         start_time = datetime.now(UTC) - delta
 
+        # Short periods hold few rows (one a minute); longer ones are averaged
+        # into at most ~METRICS_MAX_POINTS buckets.
+        stride = None
+        if delta > timedelta(hours=6):
+            stride = timedelta(seconds=max(60, int(delta.total_seconds() // METRICS_MAX_POINTS)))
+
         if db is None:
             async with AsyncSessionLocal() as session:
-                return await self._fetch_metrics_history(session, start_time)
-        return await self._fetch_metrics_history(db, start_time)
+                return await self._fetch_metrics_history(session, start_time, stride)
+        return await self._fetch_metrics_history(db, start_time, stride)
 
-    async def _fetch_metrics_history(self, db: AsyncSession, start_time: datetime) -> list:
-        """Fetch metrics from database."""
+    async def _fetch_metrics_history(
+        self, db: AsyncSession, start_time: datetime, stride: timedelta | None = None
+    ) -> list:
+        """Fetch metrics from database, averaged into ``stride`` buckets when given."""
+        if stride is not None:
+            rows = (
+                await db.execute(
+                    text(
+                        "SELECT date_bin(CAST(:stride AS interval), timestamp, CAST(:origin AS timestamptz)) AS ts, "
+                        "avg(cpu_usage) AS cpu_usage, avg(memory_percent) AS memory_percent, "
+                        "round(avg(memory_used))::bigint AS memory_used, avg(disk_percent) AS disk_percent, "
+                        "round(avg(disk_used))::bigint AS disk_used, "
+                        # Cumulative counters: the bucket's last (largest) value.
+                        "max(network_bytes_sent) AS network_bytes_sent, max(network_bytes_recv) AS network_bytes_recv, "
+                        # Per-sample figures: the bucket's average sample.
+                        "round(avg(request_count))::bigint AS request_count, "
+                        "round(avg(active_connections))::bigint AS active_connections "
+                        "FROM system_metrics WHERE timestamp >= :start GROUP BY 1 ORDER BY 1"
+                    ),
+                    {"stride": stride, "origin": tq.ORIGIN, "start": start_time},
+                )
+            ).mappings()
+            return [
+                {
+                    "timestamp": r["ts"].isoformat(),
+                    "cpu_usage": round(r["cpu_usage"], 2) if r["cpu_usage"] is not None else None,
+                    "memory_percent": round(r["memory_percent"], 2) if r["memory_percent"] is not None else None,
+                    "memory_used": r["memory_used"],
+                    "disk_percent": round(r["disk_percent"], 2) if r["disk_percent"] is not None else None,
+                    "disk_used": r["disk_used"],
+                    "network_bytes_sent": r["network_bytes_sent"],
+                    "network_bytes_recv": r["network_bytes_recv"],
+                    "request_count": r["request_count"],
+                    "active_connections": r["active_connections"],
+                }
+                for r in rows
+            ]
+
         query = select(SystemMetrics).where(SystemMetrics.timestamp >= start_time).order_by(SystemMetrics.timestamp)
         result = await db.execute(query)
         metrics = result.scalars().all()
@@ -427,38 +529,21 @@ class SystemMonitorService:
         start_time: datetime,
         interval: timedelta,
     ) -> list:
-        """Aggregate traffic logs into throughput buckets using a single query."""
-        interval_seconds = int(interval.total_seconds())
+        """Throughput buckets via traffic_query.aggregate: whole-hour strides read the
+        hourly rollup (plus the not-yet-rolled tail), sub-hour strides (1h / 6h
+        periods only) read raw rows. Raw reads run under a statement timeout."""
+        f = tq.TrafficFilters(start=start_time)
+        rows = await tq.aggregate(db, f, (), stride=interval, order="bucket")
 
-        # One aggregated query using epoch arithmetic instead of N per-bucket queries
-        query = text("""
-            SELECT
-                to_timestamp(
-                    floor(extract(epoch FROM timestamp) / :interval) * :interval
-                ) AT TIME ZONE 'UTC' AS bucket,
-                count(*) AS requests,
-                coalesce(sum(bytes_sent), 0) AS bytes_sent,
-                coalesce(sum(bytes_received), 0) AS bytes_received
-            FROM traffic_logs
-            WHERE timestamp >= :start_time
-            GROUP BY bucket
-            ORDER BY bucket
-        """)
-
-        result = await db.execute(
-            query,
-            {"interval": interval_seconds, "start_time": start_time},
-        )
-        rows = result.fetchall()
-
+        # Timestamps stay naive UTC ("2026-12-17T10:00:00"), as this endpoint always returned.
         return [
             {
-                "timestamp": row.bucket.isoformat(),
-                "requests": row.requests,
-                "bytes_sent": row.bytes_sent,
-                "bytes_received": row.bytes_received,
+                "timestamp": r["bucket"].astimezone(UTC).replace(tzinfo=None).isoformat(),
+                "requests": r["requests"],
+                "bytes_sent": r["bytes_sent"],
+                "bytes_received": r["bytes_received"],
             }
-            for row in rows
+            for r in rows
         ]
 
     async def collect_and_store_metrics(self):

@@ -14,6 +14,7 @@ import {
   useTrafficBackends,
   useTrafficOverview,
   useTrafficTop,
+  TOP_COUNTRIES_LIMIT,
   type BackendHealth,
   type TrafficFilters,
 } from '@/lib/queries/traffic'
@@ -51,7 +52,8 @@ export function TrafficOverviewView({
   const { data, isPending } = useTrafficOverview(filters)
   const paths = useTrafficTop(filters, 'path', 10)
   const clients = useTrafficTop(filters, 'client_ip', 10, !hide.clients)
-  const countries = useTrafficTop(filters, 'country', 10)
+  // The filter bar's query (limit 50), sliced to 10 here: one request instead of two.
+  const countries = useTrafficTop(filters, 'country', TOP_COUNTRIES_LIMIT)
   const hosts = useTrafficTop(filters, 'proxy_host', 10, !hide.hosts)
   const backends = useTrafficTop(filters, 'backend_host', 10, !hide.backends)
 
@@ -91,7 +93,7 @@ export function TrafficOverviewView({
         )}
         <Panel title="Countries">
           <TopList
-            items={countries.data}
+            items={countries.data?.slice(0, 10)}
             loading={countries.isPending}
             onSelect={(i) => i.value && onFilter({ country: [i.value] })}
             render={(i) => (

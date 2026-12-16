@@ -224,7 +224,12 @@ class TestAccessListBlockedResponse:
         assert "return 444;" in named[: named.index("}")]
 
     def test_welcome_page(self):
-        assert "<title>Ghostwire Proxy</title>" in self._render("congratulations")
+        page = self._render("congratulations")
+        assert "<title>Site not configured</title>" in page
+        # Visitors are never told what software is answering.
+        welcome = page[page.index("<!DOCTYPE html>") : page.index("</html>")]
+        assert "ghostwire" not in welcome.lower()
+        assert "proxy" not in welcome.lower()
 
     def test_custom_403_page_takes_precedence(self):
         assert "@ip_access_blocked" not in self._render("404", custom_error_pages={"403": "/403.html"})
@@ -348,3 +353,79 @@ class TestNginxOperations:
             result = await remove_config("host-999")
 
         assert result is False
+
+
+class TestDefaultCertificate:
+    """The fallback certificate anyone can fetch with an unknown hostname names no software."""
+
+    @staticmethod
+    def _write_cert(path, subject):
+        from datetime import UTC, datetime, timedelta
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(oid, value) for oid, value in subject])
+        now = datetime.now(UTC)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(1)
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=30))
+            .sign(key, hashes.SHA256())
+        )
+        (path / "default.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        (path / "default.key").write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()
+            )
+        )
+
+    @staticmethod
+    def _subject(path):
+        from cryptography import x509
+
+        cert = x509.load_pem_x509_certificate((path / "default.crt").read_bytes())
+        return cert.subject.rfc4514_string() + "|" + cert.issuer.rfc4514_string()
+
+    def test_created_when_missing(self, tmp_path, monkeypatch):
+        from app.services import openresty_service as svc
+
+        monkeypatch.setattr(svc.settings, "certificates_path", str(tmp_path))
+        assert svc.ensure_default_certificate() is True
+        assert self._subject(tmp_path) == "CN=localhost|CN=localhost"
+
+    @pytest.mark.parametrize(
+        "legacy",
+        [
+            [("O", "Ghostwire"), ("CN", "localhost")],  # the March 2026 installs
+            [("CN", "ghostwire-proxy-default")],  # made by this function until 2026-12-17
+        ],
+    )
+    def test_branded_certificate_is_replaced(self, tmp_path, monkeypatch, legacy):
+        from app.services import openresty_service as svc
+        from cryptography.x509.oid import NameOID
+
+        oids = {"O": NameOID.ORGANIZATION_NAME, "CN": NameOID.COMMON_NAME}
+        self._write_cert(tmp_path, [(oids[k], v) for k, v in legacy])
+        monkeypatch.setattr(svc.settings, "certificates_path", str(tmp_path))
+
+        assert svc.ensure_default_certificate() is True
+        assert "ghostwire" not in self._subject(tmp_path).lower()
+        assert not list(tmp_path.glob("*.new"))
+
+    def test_neutral_certificate_is_kept(self, tmp_path, monkeypatch):
+        from app.services import openresty_service as svc
+        from cryptography.x509.oid import NameOID
+
+        self._write_cert(tmp_path, [(NameOID.COMMON_NAME, "my-own-default")])
+        before = (tmp_path / "default.crt").read_bytes()
+        monkeypatch.setattr(svc.settings, "certificates_path", str(tmp_path))
+
+        assert svc.ensure_default_certificate() is False
+        assert (tmp_path / "default.crt").read_bytes() == before

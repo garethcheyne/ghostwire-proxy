@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
-import { usePageData } from '@/lib/use-page-data'
+import { useState, useEffect, useCallback } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Activity,
   Users,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import api from '@/lib/api'
-import { useProxyHosts } from '@/lib/queries/proxy-hosts'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
+import { analyticsKeys } from '@/lib/queries/keys'
 import { OverviewTab } from '@/components/analytics/overview-tab'
 import { TrafficTab } from '@/components/analytics/traffic-tab'
 import { SecurityTab } from '@/components/analytics/security-tab'
@@ -89,110 +90,83 @@ interface RealtimeStats {
   recent_errors: number
 }
 
+/**
+ * The seconds left until the next auto-refresh. Its own component so the once-a-second tick
+ * re-renders this label only, not the page's charts (or the Security tab's map).
+ */
+function RefreshCountdown({ intervalSeconds, lastUpdatedAt }: { intervalSeconds: number; lastUpdatedAt: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const tick = setInterval(() => {
+      // Nothing refetches while the tab is hidden (React Query pauses), so don't tick either.
+      if (document.visibilityState === 'visible') setNow(Date.now())
+    }, 1000)
+    return () => clearInterval(tick)
+  }, [])
+  const elapsed = lastUpdatedAt ? Math.floor((now - lastUpdatedAt) / 1000) : 0
+  return <>{Math.max(0, intervalSeconds - elapsed)}s</>
+}
+
 export default function AnalyticsPage() {
-  const [data, setData] = useState<AnalyticsDashboard | null>(null)
-  const [realtime, setRealtime] = useState<RealtimeStats | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [period, setPeriod] = useState<Period>('7d')
+  const [period, setPeriod] = useState<Period>('24h')
   // '' = all hosts. The dashboard endpoint has always accepted proxy_host_id;
   // the UI just never sent it, so every figure was fleet-wide.
   const [selectedHost, setSelectedHost] = useState('')
-  const [trends, setTrends] = useState<TrendsData | null>(null)
-  const [trendsLoading, setTrendsLoading] = useState(true)
-  const [trendsFailed, setTrendsFailed] = useState(false)
-  const { data: hostsData } = useProxyHosts({ limit: 100 })
-  const hosts = hostsData?.items ?? []
+  const { data: hosts = [] } = useAllProxyHosts()
   const selectedHostName =
     hosts.find((h) => h.id === selectedHost)?.domain_names?.[0] ?? null
-  const [autoRefresh, setAutoRefresh] = useState(true)
+  // Off by default: the dashboard aggregates can be expensive, and nobody should pay for them
+  // every 30 s just by leaving the page open.
+  const [autoRefresh, setAutoRefresh] = useState(false)
   const [refreshInterval, setRefreshInterval] = useState(30)
-  const [countdown, setCountdown] = useState(30)
-  const countdownRef = useRef(30)
+  // React Query pauses refetchInterval while the tab is hidden, so polling stops in the background.
+  const pollEvery = autoRefresh ? refreshInterval * 1000 : false
 
-  const fetchData = useCallback(async (silent = false) => {
-    if (!silent) setIsRefreshing(true)
-    try {
+  const dashboardQuery = useQuery({
+    queryKey: analyticsKeys.dashboard(period, selectedHost),
+    queryFn: async () => {
       const params = new URLSearchParams({ period })
       if (selectedHost) params.set('proxy_host_id', selectedHost)
-      const response = await api.get(`/api/analytics/dashboard?${params}`)
-      setData(response.data)
-    } catch (error) {
-      console.error('Failed to fetch analytics:', error)
-    } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
-    }
-  }, [period, selectedHost])
+      const response = await api.get<AnalyticsDashboard>(`/api/analytics/dashboard?${params}`)
+      return response.data
+    },
+    // Keep showing the last figures while another period or host loads.
+    placeholderData: keepPreviousData,
+    refetchInterval: pollEvery,
+  })
+  const data = dashboardQuery.data ?? null
+  const isLoading = dashboardQuery.isPending
+  const isRefreshing = dashboardQuery.isFetching
+  const refetchDashboard = dashboardQuery.refetch
 
   // Trends come from the analytics_* rollups, not traffic_logs, so this reaches
-  // past the retention window. Its own fetch because it has a different range
+  // past the retention window. Its own query because it has a different range
   // (90 days) and a much cheaper cache than the live dashboard.
-  const fetchTrends = useCallback(async () => {
-    try {
+  const trendsQuery = useQuery({
+    queryKey: analyticsKeys.trends(selectedHost),
+    queryFn: async () => {
       const params = new URLSearchParams({ days: '90' })
       if (selectedHost) params.set('proxy_host_id', selectedHost)
-      const response = await api.get(`/api/analytics/trends?${params}`)
-      setTrends(response.data)
-      setTrendsFailed(false)
-    } catch (error) {
-      console.error('Failed to fetch trends:', error)
-      setTrendsFailed(true)
-    } finally {
-      setTrendsLoading(false)
-    }
-  }, [selectedHost])
+      const response = await api.get<TrendsData>(`/api/analytics/trends?${params}`)
+      return response.data
+    },
+    staleTime: 5 * 60_000,
+  })
 
-  usePageData(fetchTrends, [selectedHost])
+  // Refreshed with the dashboard (auto-refresh or the Refresh button), not on a timer of its own.
+  const realtimeQuery = useQuery({
+    queryKey: analyticsKeys.realtime(),
+    queryFn: async () => (await api.get<RealtimeStats>('/api/analytics/realtime')).data,
+    staleTime: 0,
+    refetchInterval: pollEvery,
+  })
+  const realtime = realtimeQuery.data ?? null
+  const refetchRealtime = realtimeQuery.refetch
 
-  const fetchRealtime = useCallback(async () => {
-    try {
-      const response = await api.get('/api/analytics/realtime')
-      setRealtime(response.data)
-    } catch (error) {
-      console.error('Failed to fetch realtime stats:', error)
-    }
-  }, [])
-
-  // Refetch when the period or host filter changes, as well as on mount.
-  usePageData(() => { fetchData() }, [period, selectedHost])
-
-  usePageData(fetchRealtime)
-  useEffect(() => {
-    const interval = setInterval(fetchRealtime, 15000)
-    return () => clearInterval(interval)
-  }, [fetchRealtime])
-
-  // The countdown display is reset where the setting changes (toggle, interval), so this effect
-  // only restarts the timer.
-  const setAutoRefreshEnabled = (enabled: boolean) => {
-    setAutoRefresh(enabled)
-    if (enabled) setCountdown(refreshInterval)
-  }
-  const changeRefreshInterval = (seconds: number) => {
-    setRefreshInterval(seconds)
-    setCountdown(seconds)
-  }
-
-  useEffect(() => {
-    if (!autoRefresh) return
-
-    countdownRef.current = refreshInterval
-
-    const tick = setInterval(() => {
-      countdownRef.current -= 1
-      setCountdown(countdownRef.current)
-
-      if (countdownRef.current <= 0) {
-        fetchData(true)
-        fetchRealtime()
-        countdownRef.current = refreshInterval
-        setCountdown(refreshInterval)
-      }
-    }, 1000)
-
-    return () => clearInterval(tick)
-  }, [autoRefresh, refreshInterval, fetchData, fetchRealtime])
+  const refreshAll = useCallback(() => {
+    refetchDashboard()
+    refetchRealtime()
+  }, [refetchDashboard, refetchRealtime])
 
   const formatBytes = (bytes: number) => {
     if (bytes === 0) return '0 B'
@@ -255,7 +229,7 @@ export default function AnalyticsPage() {
             <Button
               variant="outline"
               size="lg"
-              onClick={() => fetchData()}
+              onClick={refreshAll}
               disabled={isRefreshing}
             >
               <RefreshCw className={isRefreshing ? 'animate-spin' : ''} />
@@ -265,19 +239,26 @@ export default function AnalyticsPage() {
               <Switch
                 id="analytics-auto-refresh"
                 checked={autoRefresh}
-                onCheckedChange={setAutoRefreshEnabled}
+                onCheckedChange={setAutoRefresh}
                 aria-label="Auto-refresh"
               />
               <label
                 htmlFor="analytics-auto-refresh"
                 className="text-sm font-medium tabular-nums text-muted-foreground"
               >
-                {autoRefresh ? `${countdown}s` : 'Auto'}
+                {autoRefresh ? (
+                  <RefreshCountdown
+                    intervalSeconds={refreshInterval}
+                    lastUpdatedAt={Math.max(dashboardQuery.dataUpdatedAt, dashboardQuery.errorUpdatedAt)}
+                  />
+                ) : (
+                  'Auto'
+                )}
               </label>
               {autoRefresh && (
                 <Select
                   value={String(refreshInterval)}
-                  onValueChange={(v) => changeRefreshInterval(Number(v))}
+                  onValueChange={(v) => setRefreshInterval(Number(v))}
                 >
                   <SelectTrigger size="sm" aria-label="Auto-refresh interval" className="border-0 px-1.5 text-xs dark:bg-transparent">
                     <SelectValue />
@@ -298,7 +279,7 @@ export default function AnalyticsPage() {
       {isLoading ? (
         <ContentSkeleton stats={5} rows={3} />
       ) : !data ? (
-        <LoadError what="analytics" onRetry={() => fetchData()} />
+        <LoadError what="analytics" onRetry={() => refetchDashboard()} />
       ) : (
         <>
           {/* Real-time Stats Bar */}
@@ -382,10 +363,10 @@ export default function AnalyticsPage() {
 
             <TabsContent value="trends" className="space-y-6">
               <TrendsTab
-                data={trends}
-                isLoading={trendsLoading}
-                failed={trendsFailed}
-                onRetry={fetchTrends}
+                data={trendsQuery.data ?? null}
+                isLoading={trendsQuery.isPending}
+                failed={trendsQuery.isError && !trendsQuery.data}
+                onRetry={() => trendsQuery.refetch()}
                 formatNumber={formatNumber}
                 formatBytes={formatBytes}
               />

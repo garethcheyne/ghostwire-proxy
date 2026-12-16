@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { usePageData } from '@/lib/use-page-data'
+import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'next/navigation'
 import {
   Activity,
@@ -111,64 +111,44 @@ export default function SystemMonitorPage() {
   const [activeTab, setActiveTab] = useState<'monitor' | 'updates'>(
     searchParams.get('tab') === 'updates' ? 'updates' : 'monitor'
   )
-  const [status, setStatus] = useState<SystemStatus | null>(null)
-  const [metrics, setMetrics] = useState<MetricsPoint[]>([])
-  const [throughput, setThroughput] = useState<ThroughputPoint[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isRefreshing, setIsRefreshing] = useState(false)
   const [period, setPeriod] = useState<'1h' | '6h' | '24h' | '7d'>('24h')
-  const [error, setError] = useState<string | null>(null)
+  const onMonitor = activeTab === 'monitor'
 
-  const fetchStatus = useCallback(async () => {
-    try {
-      const response = await api.get('/api/system/status')
-      setStatus(response.data)
-      setError(null)
-    } catch (err: any) {
-      console.error('Failed to fetch system status:', err)
-      setError(err.message || 'Failed to fetch system status')
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
-
-  const fetchMetrics = useCallback(async () => {
-    try {
-      const response = await api.get(`/api/system/metrics?period=${period}`)
-      setMetrics(response.data)
-    } catch (err) {
-      console.error('Failed to fetch metrics:', err)
-    }
-  }, [period])
-
-  const fetchThroughput = useCallback(async () => {
-    try {
-      const response = await api.get(`/api/system/throughput?period=${period}`)
-      setThroughput(response.data)
-    } catch (err) {
-      console.error('Failed to fetch throughput:', err)
-    }
-  }, [period])
-
-  useEffect(() => {
-    const interval = setInterval(fetchStatus, 30000)
-    return () => clearInterval(interval)
-  }, [fetchStatus])
-
-  const fetchAllData = async () => {
-    setIsRefreshing(true)
-    await Promise.all([fetchStatus(), fetchMetrics(), fetchThroughput()])
-    setIsRefreshing(false)
-  }
-
-  // Status on mount; metrics and throughput on mount and whenever the period changes.
-  usePageData(() => {
-    void fetchStatus()
+  // React Query pauses refetchInterval while the tab is hidden, so the status poll stops in the
+  // background. Nothing here is fetched while the Updates tab is open.
+  const statusQuery = useQuery({
+    queryKey: ['system', 'status'],
+    queryFn: async () => (await api.get<SystemStatus>('/api/system/status')).data,
+    enabled: onMonitor,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
   })
-  usePageData(() => {
-    void fetchMetrics()
-    void fetchThroughput()
-  }, [period])
+  const metricsQuery = useQuery({
+    queryKey: ['system', 'metrics', period],
+    queryFn: async () => (await api.get<MetricsPoint[]>(`/api/system/metrics?period=${period}`)).data,
+    enabled: onMonitor,
+    placeholderData: keepPreviousData,
+  })
+  const throughputQuery = useQuery({
+    queryKey: ['system', 'throughput', period],
+    queryFn: async () =>
+      (await api.get<ThroughputPoint[]>(`/api/system/throughput?period=${period}`)).data,
+    enabled: onMonitor,
+    placeholderData: keepPreviousData,
+  })
+
+  const status = statusQuery.data ?? null
+  const metrics = metricsQuery.data ?? []
+  const throughput = throughputQuery.data ?? []
+  const isLoading = statusQuery.isPending
+  const error = statusQuery.error
+  const isRefreshing = statusQuery.isFetching || metricsQuery.isFetching || throughputQuery.isFetching
+
+  const fetchAllData = () => {
+    void statusQuery.refetch()
+    void metricsQuery.refetch()
+    void throughputQuery.refetch()
+  }
 
   const formatBytes = (bytes: number) => {
     if (bytes === 0) return '0 B'
@@ -681,7 +661,7 @@ export default function SystemMonitorPage() {
             onClick={async () => {
               try {
                 await api.post('/api/system/collect')
-                await fetchMetrics()
+                await metricsQuery.refetch()
               } catch (err) {
                 console.error('Failed to trigger collection:', err)
               }

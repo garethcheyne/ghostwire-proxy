@@ -29,6 +29,7 @@ import {
   AlertTriangle,
 } from 'lucide-react'
 import api from '@/lib/api'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useConfirm } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -127,11 +128,6 @@ interface PresetDetail {
   thresholds?: Array<{ name: string; notes?: string }>
 }
 
-interface ProxyHostBasic {
-  id: string
-  domain_names: string[]
-}
-
 // ═══════════════════════════════════════════════════════════════
 // COLOR MAPS
 // ═══════════════════════════════════════════════════════════════
@@ -180,7 +176,8 @@ const presetCategoryConfig: Record<string, { label: string; icon: React.Componen
 export default function RulesPage() {
   const confirm = useConfirm()
   const [activeTab, setActiveTab] = useState<TabType>('waf')
-  const [hosts, setHosts] = useState<ProxyHostBasic[]>([])
+  // Every host (not the API's default first 50), from the shared React Query cache.
+  const { data: hosts = [] } = useAllProxyHosts()
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
 
@@ -269,10 +266,7 @@ export default function RulesPage() {
     }
   }
 
-  usePageData(() => {
-    fetchData()
-    api.get('/api/proxy-hosts').then(res => setHosts(res.data)).catch(() => {})
-  }, [activeTab, wafFilterCategory])
+  usePageData(() => fetchData(), [activeTab, wafFilterCategory])
 
   // ─────────────────────────────────────────────────────────────
   // WAF HANDLERS

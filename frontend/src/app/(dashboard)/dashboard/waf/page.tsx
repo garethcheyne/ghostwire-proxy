@@ -14,6 +14,7 @@ import {
   AlertTriangle,
 } from 'lucide-react'
 import api from '@/lib/api'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { Textarea } from '@/components/ui/textarea'
 import { Modal, ModalBody } from '@/components/ui/modal'
 import { useConfirm } from '@/components/confirm-dialog'
@@ -55,11 +56,6 @@ interface WafRuleSet {
   updated_at: string
 }
 
-interface ProxyHostBasic {
-  id: string
-  domain_names: string[]
-}
-
 const categoryColors: Record<string, string> = {
   sqli: 'bg-red-500/10 text-red-600 dark:text-red-400',
   xss: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
@@ -95,7 +91,8 @@ export default function WafPage() {
 
   const [rules, setRules] = useState<WafRule[]>([])
   const [ruleSets, setRuleSets] = useState<WafRuleSet[]>([])
-  const [hosts, setHosts] = useState<ProxyHostBasic[]>([])
+  // Every host (not the API's default first 50), from the shared React Query cache.
+  const { data: hosts = [] } = useAllProxyHosts()
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
@@ -114,10 +111,6 @@ export default function WafPage() {
   const [formEnabled, setFormEnabled] = useState(true)
   const [formHostIds, setFormHostIds] = useState<string[]>([])
   const confirm = useConfirm()
-
-  useEffect(() => {
-    api.get('/api/proxy-hosts').then(res => setHosts(res.data)).catch(() => {})
-  }, [])
 
   // Scroll to highlighted rule when data loads
   useEffect(() => {

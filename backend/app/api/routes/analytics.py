@@ -1,11 +1,10 @@
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import String, and_, case, cast, distinct, func, select, text
+from sqlalchemy import and_, distinct, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -528,7 +527,9 @@ async def get_auth_errors(
 ):
     """Get 403/401 errors from traffic and failed login attempts from audit log.
 
-    Cached for 30s — dashboard reload should not trigger a full recompute.
+    Counts and top hosts come from the hourly rollup (it keeps the status code);
+    only the recent events and top IPs read raw rows, bounded by the period and a
+    statement timeout. Cached longer for longer periods.
     """
     from app.models.audit_log import AuditLog
 
@@ -545,20 +546,35 @@ async def get_auth_errors(
         }
         start_time = now - period_map[period]
 
-        # --- 403/401 from TrafficLog ---
+        # --- 403/401 from the rollup (plus the raw tail it hasn't reached) ---
+        f = tq.TrafficFilters(start=start_time, statuses=[401, 403])
+        watermark = await tq.rolled_until(db)
+        by_status = await tq.aggregate(db, f, ["status"], watermark=watermark)
+        for_status = {401: 0, 403: 0}
+        for r in by_status:
+            if r["status"] in for_status:
+                for_status[r["status"]] = r["requests"]
 
-        # Single query: counts for 401 + 403 in one round trip.
-        summary_row = (
-            await db.execute(
-                select(
-                    func.count(case((TrafficLog.status == 401, 1))).label("c401"),
-                    func.count(case((TrafficLog.status == 403, 1))).label("c403"),
-                ).where(TrafficLog.timestamp >= start_time)
-            )
-        ).one()
-        for_status = {401: summary_row.c401 or 0, 403: summary_row.c403 or 0}
+        host_rows = await tq.aggregate(db, f, ["proxy_host_id"], watermark=watermark, limit=10)
+        host_ids = [r["proxy_host_id"] for r in host_rows if r["proxy_host_id"]]
+        names_by_id: dict = {}
+        if host_ids:
+            names_by_id = {
+                hid: names
+                for hid, names in (
+                    await db.execute(select(ProxyHost.id, ProxyHost.domain_names).where(ProxyHost.id.in_(host_ids)))
+                ).all()
+            }
+        top_hosts = [
+            {
+                "host": ((names_by_id.get(r["proxy_host_id"]) or ["Unknown"])[0]),
+                "count": r["requests"],
+            }
+            for r in host_rows
+        ]
 
-        # Recent events — JOIN ProxyHost so we don't N+1 to resolve names.
+        # --- Raw: the newest events and the top IPs (time-bound, time-limited) ---
+        await db.execute(text(f"SET LOCAL statement_timeout = {int(tq.RAW_STATEMENT_TIMEOUT_MS)}"))
         recent_query = (
             select(
                 TrafficLog.timestamp,
@@ -615,37 +631,6 @@ async def get_auth_errors(
             {"ip": row[0], "count": row[1], "last_seen": row[2].isoformat()} for row in top_ips_result.all()
         ]
 
-        # Top hosts receiving 403/401 — JOIN to resolve host name in one query.
-        top_hosts_result = await db.execute(
-            select(
-                TrafficLog.proxy_host_id,
-                func.max(cast(ProxyHost.domain_names, String)).label("domain_names"),
-                func.count(TrafficLog.id).label("count"),
-            )
-            .join(ProxyHost, ProxyHost.id == TrafficLog.proxy_host_id, isouter=True)
-            .where(
-                and_(
-                    TrafficLog.timestamp >= start_time,
-                    TrafficLog.status.in_([401, 403]),
-                )
-            )
-            .group_by(TrafficLog.proxy_host_id)
-            .order_by(func.count(TrafficLog.id).desc())
-            .limit(10)
-        )
-        top_hosts = []
-        for row in top_hosts_result.all():
-            try:
-                names = json.loads(row[1]) if row[1] else []
-            except (TypeError, ValueError):
-                names = []
-            top_hosts.append(
-                {
-                    "host": (names[0] if names else "Unknown"),
-                    "count": row[2],
-                }
-            )
-
         # --- Failed logins from AuditLog ---
         failed_logins_count = (
             await db.execute(
@@ -698,7 +683,12 @@ async def get_auth_errors(
             "failed_logins": failed_logins,
         }
 
-    return await cached_json(cache_key, ttl=30, producer=_compute)
+    ttl = AUTH_ERRORS_TTL.get(period, 30)
+    return await cached_json(cache_key, ttl=ttl, producer=_compute)
+
+
+# Cache lifetime (seconds) of /auth-errors by period: near-live for short windows.
+AUTH_ERRORS_TTL = {"1h": 30, "24h": 30, "7d": 120, "30d": 300, "90d": 600}
 
 
 # ─── Long-range trends ────────────────────────────────────────────────────────

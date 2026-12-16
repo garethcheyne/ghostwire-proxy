@@ -14,15 +14,3 @@ export function useFirewalls() {
     staleTime: 30_000,
   })
 }
-
-export function useFirewallStatus() {
-  return useQuery({
-    queryKey: firewallKeys.status(),
-    queryFn: async () => {
-      const response = await api.get('/api/firewalls/status')
-      return response.data
-    },
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  })
-}

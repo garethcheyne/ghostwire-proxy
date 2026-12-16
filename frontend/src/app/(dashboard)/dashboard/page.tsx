@@ -30,8 +30,12 @@ import { LayoutDashboard as HeaderIcon } from 'lucide-react'
 export default function DashboardPage() {
   // Each query is independent — React Query handles caching, dedupe, retries,
   // and stale-while-revalidate so slow endpoints never block fast ones.
-  const hostsQuery = useProxyHosts({ limit: 50 })
-  const certsQuery = useCertificates({ limit: 50 })
+  // Counts come from X-Total-Count, so only the rows the cards show are fetched: the 5 hosts in
+  // the list, and one row (for its total) of the enabled hosts.
+  const hostsQuery = useProxyHosts({ limit: 5 })
+  const activeHostsQuery = useProxyHosts({ limit: 1, enabled: true })
+  // Valid/expiring are counted from the rows, so this takes the API's largest page (100).
+  const certsQuery = useCertificates({ limit: 100 })
   const trafficQuery = useTrafficStats()
   const wafQuery = useWafStats()
   const authErrorsQuery = useAuthErrors('24h')
@@ -46,8 +50,11 @@ export default function DashboardPage() {
   // Read the clock once per mount: rendering must not call Date.now() (React purity rule).
   const [now] = useState(Date.now)
 
-  const { activeHosts, validCerts, expiringCerts } = useMemo(() => {
-    const active = hosts.filter((h) => h.enabled).length
+  const hostsTotal = hostsQuery.data?.total ?? 0
+  const certsTotal = certsQuery.data?.total ?? 0
+  const activeHosts = activeHostsQuery.data?.total ?? hosts.filter((h) => h.enabled).length
+
+  const { validCerts, expiringCerts } = useMemo(() => {
     const valid = certificates.filter((c) => c.status === 'valid').length
     const expiring = certificates.filter((c) => {
       if (!c.expires_at) return false
@@ -56,8 +63,8 @@ export default function DashboardPage() {
       )
       return days <= 30 && days > 0
     }).length
-    return { activeHosts: active, validCerts: valid, expiringCerts: expiring }
-  }, [hosts, certificates, now])
+    return { validCerts: valid, expiringCerts: expiring }
+  }, [certificates, now])
 
   // Only show the full-page spinner while *all three* core queries are pending.
   // Once any one resolves we render the page so cards fill in progressively.
@@ -66,6 +73,7 @@ export default function DashboardPage() {
   const loadFailed = hostsQuery.isError && certsQuery.isError && trafficQuery.isError
   const retry = () => {
     hostsQuery.refetch()
+    activeHostsQuery.refetch()
     certsQuery.refetch()
     trafficQuery.refetch()
     wafQuery.refetch()
@@ -97,13 +105,13 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 md:gap-6 lg:grid-cols-4">
         <StatCard
           title="Proxy Hosts"
-          value={hosts.length}
+          value={hostsTotal}
           icon={Globe}
           description={`${activeHosts} active`}
         />
         <StatCard
           title="SSL Certificates"
-          value={certificates.length}
+          value={certsTotal}
           icon={Shield}
           description={
             expiringCerts > 0

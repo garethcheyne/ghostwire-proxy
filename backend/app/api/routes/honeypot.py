@@ -181,23 +181,48 @@ async def delete_trap(
 # ── Honeypot Hits ──────────────────────────────────────────────
 
 
+# Every HoneypotHit column except the captured request headers and body, which can
+# be large and are only needed when one hit is opened (GET /hits/{hit_id}).
+_HIT_SUMMARY_COLUMNS = [c for c in HoneypotHit.__table__.columns if c.name not in ("request_headers", "request_body")]
+
+
 @router.get("/hits", response_model=list[HoneypotHitResponse])
 async def list_hits(
     trap_id: str | None = None,
     client_ip: str | None = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
+    include_payload: bool = Query(
+        True,
+        description="Include request_headers and request_body; when false they are null (fetch one hit for them)",
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(HoneypotHit).order_by(HoneypotHit.timestamp.desc())
+    query = select(HoneypotHit) if include_payload else select(*_HIT_SUMMARY_COLUMNS)
+    query = query.order_by(HoneypotHit.timestamp.desc())
     if trap_id:
         query = query.where(HoneypotHit.trap_id == trap_id)
     if client_ip:
         query = query.where(HoneypotHit.client_ip == client_ip)
     query = query.offset(skip).limit(limit)
     result = await db.execute(query)
-    return result.scalars().all()
+    if include_payload:
+        return result.scalars().all()
+    return [{**row, "request_headers": None, "request_body": None} for row in result.mappings().all()]
+
+
+@router.get("/hits/{hit_id}", response_model=HoneypotHitResponse)
+async def get_hit(
+    hit_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """One hit, with its captured request headers and body."""
+    hit = (await db.execute(select(HoneypotHit).where(HoneypotHit.id == hit_id))).scalar_one_or_none()
+    if not hit:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Honeypot hit not found")
+    return hit
 
 
 # ── IP Enrichment ──────────────────────────────────────────────
@@ -251,32 +276,41 @@ async def get_honeypot_stats(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    async def _compute() -> HoneypotStatsResponse:
+        return await _honeypot_stats(db)
+
+    return await cached_json("honeypot:stats", ttl=30, producer=_compute)
+
+
+async def _honeypot_stats(db: AsyncSession) -> HoneypotStatsResponse:
     now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = today_start - timedelta(days=today_start.weekday())
 
-    # Trap counts
-    total_traps = (await db.execute(select(func.count(HoneypotTrap.id)))).scalar() or 0
-    active_traps = (
-        await db.execute(select(func.count(HoneypotTrap.id)).where(HoneypotTrap.enabled == True))
-    ).scalar() or 0
+    # Trap counts, one query
+    traps = (
+        await db.execute(
+            select(
+                func.count(HoneypotTrap.id),
+                func.count(HoneypotTrap.id).filter(HoneypotTrap.enabled == True),
+            )
+        )
+    ).one()
+    total_traps, active_traps = traps[0] or 0, traps[1] or 0
 
-    # Hit counts
-    total_hits = (await db.execute(select(func.count(HoneypotHit.id)))).scalar() or 0
-    hits_today = (
-        await db.execute(select(func.count(HoneypotHit.id)).where(HoneypotHit.timestamp >= today_start))
-    ).scalar() or 0
-    hits_this_week = (
-        await db.execute(select(func.count(HoneypotHit.id)).where(HoneypotHit.timestamp >= week_start))
-    ).scalar() or 0
-
-    # Unique IPs
-    unique_ips = (await db.execute(select(func.count(distinct(HoneypotHit.client_ip))))).scalar() or 0
-
-    # Auto-blocked count
-    auto_blocked = (
-        await db.execute(select(func.count(HoneypotHit.id)).where(HoneypotHit.action_taken == "blocked"))
-    ).scalar() or 0
+    # Hit counts, unique IPs and auto-blocked, one pass
+    hits = (
+        await db.execute(
+            select(
+                func.count(HoneypotHit.id),
+                func.count(HoneypotHit.id).filter(HoneypotHit.timestamp >= today_start),
+                func.count(HoneypotHit.id).filter(HoneypotHit.timestamp >= week_start),
+                func.count(distinct(HoneypotHit.client_ip)),
+                func.count(HoneypotHit.id).filter(HoneypotHit.action_taken == "blocked"),
+            )
+        )
+    ).one()
+    total_hits, hits_today, hits_this_week, unique_ips, auto_blocked = (v or 0 for v in hits)
 
     # Top traps by hit count
     top_traps_result = await db.execute(
@@ -301,7 +335,17 @@ async def get_honeypot_stats(
     top_attackers = [{"ip": r[0], "hits": r[1], "country": r[2]} for r in top_attackers_result.all()]
 
     # Recent hits
-    recent_result = await db.execute(select(HoneypotHit).order_by(HoneypotHit.timestamp.desc()).limit(10))
+    recent_result = await db.execute(
+        select(
+            HoneypotHit.client_ip,
+            HoneypotHit.trap_path,
+            HoneypotHit.timestamp,
+            HoneypotHit.country_code,
+            HoneypotHit.user_agent,
+        )
+        .order_by(HoneypotHit.timestamp.desc())
+        .limit(10)
+    )
     recent_hits = [
         {
             "ip": h.client_ip,
@@ -310,7 +354,7 @@ async def get_honeypot_stats(
             "country": h.country_code,
             "user_agent": h.user_agent,
         }
-        for h in recent_result.scalars().all()
+        for h in recent_result.all()
     ]
 
     return HoneypotStatsResponse(

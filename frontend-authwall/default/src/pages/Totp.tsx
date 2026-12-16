@@ -216,7 +216,7 @@ export default function Totp() {
             </div>
 
             <p className="text-center text-xs text-white/30">
-              Protected by Ghostwire Proxy
+              Protected resource
             </p>
           </CardContent>
         </Card>

@@ -7,7 +7,7 @@ import hashlib
 import hmac
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -146,6 +146,9 @@ class SessionService:
         result = await self.db.execute(
             update(AuthWallSession).where(AuthWallSession.id == session_id).values(last_activity_at=datetime.now(UTC))
         )
+        # A last-seen timestamp needn't wait for the WAL flush (this transaction
+        # only): losing the last fraction of a second in a crash is harmless.
+        await self.db.execute(text("SET LOCAL synchronous_commit TO OFF"))
         await self.db.commit()
         return result.rowcount > 0
 

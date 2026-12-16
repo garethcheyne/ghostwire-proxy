@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { usePageData } from '@/lib/use-page-data'
 import { toastSuccess, toastError } from '@/lib/toast'
 import {
@@ -25,6 +25,7 @@ import { StatCard } from '@/components/stat-card'
 import { Modal, ModalBody } from '@/components/ui/modal'
 import { Input } from '@/components/ui/input'
 import api from '@/lib/api'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress, CountryBadge } from '@/components/ip-address'
 
@@ -96,9 +97,12 @@ export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProp
   const [stats, setStats] = useState<HoneypotStats | null>(null)
   const [traps, setTraps] = useState<HoneypotTrap[]>([])
   const [hits, setHits] = useState<HoneypotHit[]>([])
-  const [hosts, setHosts] = useState<Array<{ id: string; domain_names: string[] }>>([])
+  // Every host (not the API's default first 50), from the shared React Query cache.
+  const { data: hosts = [] } = useAllProxyHosts()
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  // Tabs whose data has been shown once (refetches of those don't go back to the skeleton).
+  const loadedTabs = useRef(new Set<string>())
   const [showDialog, setShowDialog] = useState(false)
   const [editingTrap, setEditingTrap] = useState<HoneypotTrap | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -111,31 +115,41 @@ export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProp
     response_code: '200', auto_block: true, enabled: true, hostId: ''
   })
 
-  const fetchData = async () => {
-    setIsLoading(true)
+  /** Loads the active tab; resolves false if that failed. */
+  const fetchData = async (): Promise<boolean> => {
+    const tab = activeSubTab
+    if (tab !== 'overview' && tab !== 'traps' && tab !== 'hits') return true
+    // Only a tab's first load shows the skeleton; a refetch keeps the current data on screen
+    // until the new arrives.
+    if (!loadedTabs.current.has(tab)) setIsLoading(true)
     setLoadError(false)
     try {
-      if (activeSubTab === 'overview') {
+      if (tab === 'overview') {
         const res = await api.get('/api/honeypot/stats')
         setStats(res.data)
-      } else if (activeSubTab === 'traps') {
+      } else if (tab === 'traps') {
         const res = await api.get('/api/honeypot/traps')
         setTraps(res.data)
-      } else if (activeSubTab === 'hits') {
-        const res = await api.get('/api/honeypot/hits?limit=200')
+      } else {
+        // The list leaves out the request headers and body (large); GET /api/honeypot/hits/{id}
+        // returns a whole hit.
+        const res = await api.get('/api/honeypot/hits?limit=200&include_payload=false')
         setHits(res.data)
       }
+      loadedTabs.current.add(tab)
+      return true
     } catch (error) {
       console.error('Failed to fetch honeypot data:', error)
-      setLoadError(true)
+      if (!loadedTabs.current.has(tab)) setLoadError(true)
+      return false
     } finally {
       setIsLoading(false)
     }
   }
 
-  usePageData(() => {
-    fetchData()
-    api.get('/api/proxy-hosts').then(res => setHosts(res.data)).catch(() => {})
+  // A failed load rejects, so returning to the browser tab tries again.
+  usePageData(async () => {
+    if (!(await fetchData())) throw new Error('honeypot data failed to load')
   }, [activeSubTab])
 
   const installDefaults = async () => {
@@ -223,7 +237,7 @@ export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProp
 
   if (loadError) {
     const what = activeSubTab === 'overview' ? 'honeypot statistics' : activeSubTab === 'traps' ? 'honeypot traps' : 'honeypot hits'
-    return <LoadError what={what} onRetry={fetchData} />
+    return <LoadError what={what} onRetry={() => { void fetchData() }} />
   }
 
   // ─── OVERVIEW TAB ───────────────────────────────────────────

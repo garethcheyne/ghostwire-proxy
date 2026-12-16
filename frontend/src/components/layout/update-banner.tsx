@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowUpCircle, Shield, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRouter } from 'next/navigation'
 import api from '@/lib/api'
-import { usePageData } from '@/lib/use-page-data'
 
 interface UpdateInfo {
   checked: boolean
@@ -18,26 +18,19 @@ interface UpdateInfo {
 }
 
 export function UpdateBanner() {
-  const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [dismissed, setDismissed] = useState(false)
   const router = useRouter()
 
-  const checkForUpdates = useCallback(async () => {
-    try {
-      const response = await api.get('/api/updates/available')
-      setUpdate(response.data)
-    } catch {
-      // Silently fail — this is a background check
-    }
-  }, [])
-
-  usePageData(checkForUpdates)
-
-  useEffect(() => {
-    // Poll every 5 minutes
-    const interval = setInterval(checkForUpdates, 300000)
-    return () => clearInterval(interval)
-  }, [checkForUpdates])
+  // Every page shows this, so it's one cached query: polled every 5 minutes while the tab is
+  // visible (React Query pauses the interval in hidden tabs) and not refetched per page.
+  const { data: update } = useQuery({
+    queryKey: ['updates', 'available'],
+    queryFn: async () => (await api.get<UpdateInfo>('/api/updates/available')).data,
+    staleTime: 5 * 60_000,
+    refetchInterval: 5 * 60_000,
+    // A background check: a failure just means no banner.
+    retry: false,
+  })
 
   if (dismissed || !update?.checked) return null
 

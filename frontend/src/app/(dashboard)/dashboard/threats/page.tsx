@@ -3,6 +3,7 @@
 import { createPortal } from 'react-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { RowSelectionState } from '@tanstack/react-table'
+import { useQueryClient } from '@tanstack/react-query'
 import { usePageData } from '@/lib/use-page-data'
 import { toastSuccess, toastError } from '@/lib/toast'
 import {
@@ -27,6 +28,9 @@ import { DataTable } from '@/components/data-table'
 import { createEventColumns, type ThreatEvent } from '@/components/threats/event-columns'
 import { createActorColumns, type ThreatActor } from '@/components/threats/actor-columns'
 import api from '@/lib/api'
+import { useDebounced } from '@/lib/use-debounced'
+import { useWafEvents, type WafEvent } from '@/lib/queries/waf'
+import { wafKeys } from '@/lib/queries/keys'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress } from '@/components/ip-address'
 import { HoneypotTabs } from '@/components/threats/honeypot-tabs'
@@ -40,6 +44,8 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ChevronDown } from 'lucide-react'
@@ -70,6 +76,24 @@ const statusColors: Record<string, string> = {
   firewall_banned: 'bg-purple-500/10 text-brand-2',
 }
 
+const SEVERITY_OPTIONS = [
+  { v: 'critical', l: 'Critical' }, { v: 'high', l: 'High' }, { v: 'medium', l: 'Medium' }, { v: 'low', l: 'Low' },
+]
+const CATEGORY_OPTIONS = [
+  { v: 'sqli', l: 'SQL Injection' }, { v: 'xss', l: 'XSS' }, { v: 'path_traversal', l: 'Path Traversal' },
+  { v: 'rce', l: 'RCE' }, { v: 'scanner', l: 'Scanner' }, { v: 'injection', l: 'Injection' },
+  { v: 'sensitive_data', l: 'Sensitive Data' }, { v: 'recon', l: 'Recon' }, { v: 'dos', l: 'DoS' },
+  { v: 'blocked_ip', l: 'Blocked IP' },
+]
+/** Events per API page (the API's cap); the table pages through them 25 at a time. */
+const EVENTS_PAGE = 200
+/** "Any" in the single-choice filter menus (Radix radio items can't have an empty value). */
+const ANY = '__any__'
+
+/** A whole IPv4 or IPv6 address, which the API can match exactly. */
+const isCompleteIp = (v: string) =>
+  /^(\d{1,3}\.){3}\d{1,3}$/.test(v) || (v.includes(':') && /^[0-9a-f:.]+$/i.test(v) && v.split(':').length >= 3)
+
 const categoryColors: Record<string, string> = {
   sqli: 'bg-red-500/10 text-red-600 dark:text-red-400',
   xss: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
@@ -81,19 +105,41 @@ const categoryColors: Record<string, string> = {
 export default function ThreatsPage() {
   const confirm = useConfirm()
   const [activeTab, setActiveTab] = useState<'overview' | 'events' | 'actors' | 'honeypot' | 'traps' | 'hits'>('overview')
+  const queryClient = useQueryClient()
   const [stats, setStats] = useState<ThreatStats | null>(null)
-  const [events, setEvents] = useState<ThreatEvent[]>([])
   const [actors, setActors] = useState<ThreatActor[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const [actorsLoaded, setActorsLoaded] = useState(false)
 
   // Firewall connector status
   const [firewallAvailable, setFirewallAvailable] = useState(false)
 
-  // Event filters
+  // Event filters: applied by the API, so they search every event, not just the newest page.
   const [evFilterIp, setEvFilterIp] = useState('')
-  const [evFilterSeverity, setEvFilterSeverity] = useState<string[]>([])
-  const [evFilterCategory, setEvFilterCategory] = useState<string[]>([])
+  const [evFilterSeverity, setEvFilterSeverity] = useState('')
+  const [evFilterCategory, setEvFilterCategory] = useState('')
+  const evIp = useDebounced(evFilterIp.trim(), 400)
+  // The API matches client_ip exactly, so only a whole address goes to it; a partial one narrows
+  // the page on screen.
+  const evServerIp = isCompleteIp(evIp) ? evIp : ''
+  // The page belongs to the filters it was picked under: new filters start from the newest events.
+  const evFilterKey = `${evFilterCategory}|${evFilterSeverity}|${evServerIp}`
+  const [evPageState, setEvPageState] = useState({ key: evFilterKey, page: 0 })
+  const evPage = evPageState.key === evFilterKey ? evPageState.page : 0
+  const setEvPage = (page: number) => setEvPageState({ key: evFilterKey, page })
+  const eventsQuery = useWafEvents(
+    {
+      category: evFilterCategory,
+      severity: evFilterSeverity,
+      client_ip: evServerIp,
+      skip: evPage * EVENTS_PAGE,
+      limit: EVENTS_PAGE,
+    },
+    { enabled: activeTab === 'events' },
+  )
+  const events: WafEvent[] = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data])
+  const evHasNextPage = events.length === EVENTS_PAGE
 
   // Actor filters
   const [actorFilterIp, setActorFilterIp] = useState('')
@@ -119,29 +165,44 @@ export default function ThreatsPage() {
       .catch(() => setFirewallAvailable(false))
   }, [])
 
-  const fetchData = async () => {
+  const refetchEvents = () => queryClient.invalidateQueries({ queryKey: [...wafKeys.all, 'events'] })
+
+  /** Loads the active tab; resolves false if that failed. */
+  const fetchData = async (): Promise<boolean> => {
+    // The events tab is a React Query query (eventsQuery); the actions below refresh it too.
+    if (activeTab === 'events') {
+      await refetchEvents()
+      return true
+    }
+    if (activeTab !== 'overview' && activeTab !== 'actors') return true
+    const tab = activeTab
+    // The skeleton and error only show while the tab has no data yet (see showSkeleton below), so
+    // a refetch keeps the current data on screen until the new arrives.
     setIsLoading(true)
     setLoadError(false)
     try {
-      if (activeTab === 'overview') {
+      if (tab === 'overview') {
         const res = await api.get('/api/waf/stats')
         setStats(res.data)
-      } else if (activeTab === 'events') {
-        const res = await api.get('/api/waf/events?limit=200')
-        setEvents(res.data)
-      } else if (activeTab === 'actors') {
+      } else {
         const res = await api.get('/api/waf/actors?limit=200')
         setActors(res.data)
+        setActorsLoaded(true)
       }
+      return true
     } catch (error) {
       console.error('Failed to fetch threat data:', error)
       setLoadError(true)
+      return false
     } finally {
       setIsLoading(false)
     }
   }
 
-  usePageData(() => { fetchData() }, [activeTab])
+  // A failed load rejects, so returning to the browser tab tries again.
+  usePageData(async () => {
+    if (!(await fetchData())) throw new Error('threat data failed to load')
+  }, [activeTab])
 
   // ── Actions ──────────────────────────────────────────────────
 
@@ -172,7 +233,12 @@ export default function ThreatsPage() {
   const handleDeleteEvent = async (eventId: string) => {
     try {
       await api.delete(`/api/waf/events/${eventId}`)
-      setEvents(prev => prev.filter(e => e.id !== eventId))
+      // Drop it from every cached page now (the API caches lists for 15 s).
+      queryClient.setQueriesData<WafEvent[]>(
+        { queryKey: [...wafKeys.all, 'events'] },
+        (prev) => prev?.filter(e => e.id !== eventId),
+      )
+      setActorEvents(prev => prev.filter(e => e.id !== eventId))
       toastSuccess('Threat event deleted')
     } catch (error) {
       console.error('Failed to delete event:', error)
@@ -184,8 +250,9 @@ export default function ThreatsPage() {
     if (!(await confirm({ description: 'Purge ALL threat events? This cannot be undone.', variant: 'destructive' }))) return
     try {
       await api.delete('/api/waf/events')
-      setEvents([])
-      fetchData()
+      queryClient.setQueriesData<WafEvent[]>({ queryKey: [...wafKeys.all, 'events'] }, () => [])
+      setEvPage(0)
+      refetchEvents()
       toastSuccess('All threat events purged')
     } catch (error) {
       console.error('Failed to purge events:', error)
@@ -312,13 +379,12 @@ export default function ThreatsPage() {
 
   // ── Filtered data (client-side) ──────────────────────────────
 
+  // Severity, category and a whole IP are filtered by the API; a partial IP narrows this page.
   const filteredEvents = useMemo(() => {
-    let result = events
-    if (evFilterIp) result = result.filter(e => e.client_ip.includes(evFilterIp))
-    if (evFilterSeverity.length > 0) result = result.filter(e => evFilterSeverity.includes(e.severity))
-    if (evFilterCategory.length > 0) result = result.filter(e => evFilterCategory.includes(e.category))
-    return result
-  }, [events, evFilterIp, evFilterSeverity, evFilterCategory])
+    const ip = evFilterIp.trim()
+    if (!ip || ip === evServerIp) return events
+    return events.filter(e => e.client_ip.includes(ip))
+  }, [events, evFilterIp, evServerIp])
 
   let filteredActors = actors
   if (actorFilterIp) filteredActors = filteredActors.filter(a => a.ip_address.includes(actorFilterIp))
@@ -360,6 +426,18 @@ export default function ThreatsPage() {
 
   // The honeypot tabs load their own data.
   const isHoneypotTab = activeTab === 'honeypot' || activeTab === 'traps' || activeTab === 'hits'
+  // Skeleton and error only while the tab has nothing to show; a refetch is silent.
+  const tabHasData = activeTab === 'overview' ? stats !== null : activeTab === 'actors' ? actorsLoaded : true
+  const showSkeleton = isHoneypotTab
+    ? false
+    : activeTab === 'events'
+      ? eventsQuery.isPending
+      : isLoading && !tabHasData
+  const showLoadError = isHoneypotTab
+    ? false
+    : activeTab === 'events'
+      ? eventsQuery.isError && !eventsQuery.data
+      : loadError && !tabHasData
 
   return (
     <div className="space-y-6">
@@ -391,10 +469,10 @@ export default function ThreatsPage() {
         </TabsList>
       </Tabs>
 
-      {isLoading && !isHoneypotTab ? (
+      {showSkeleton ? (
         <ContentSkeleton stats={activeTab === 'overview' ? 4 : 0} rows={activeTab === 'overview' ? 3 : 6} />
-      ) : loadError && !isHoneypotTab ? (
-        <LoadError what={activeTab === 'overview' ? 'threat statistics' : `threat ${activeTab}`} onRetry={fetchData} />
+      ) : showLoadError ? (
+        <LoadError what={activeTab === 'overview' ? 'threat statistics' : `threat ${activeTab}`} onRetry={() => { void fetchData() }} />
       ) : activeTab === 'overview' && stats ? (
         <div className="space-y-6">
           {/* Stats Cards */}
@@ -492,24 +570,23 @@ export default function ThreatsPage() {
                     <Button
                       variant="outline"
                       size="lg"
-                      className={evFilterSeverity.length > 0 ? undefined : 'text-muted-foreground'}
+                      className={evFilterSeverity ? undefined : 'text-muted-foreground'}
                       title="Filter by severity"
                     >
-                      {evFilterSeverity.length === 0 ? 'All Severities' : `${evFilterSeverity.length} selected`}
+                      {SEVERITY_OPTIONS.find(o => o.v === evFilterSeverity)?.l ?? 'All Severities'}
                       <ChevronDown />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="w-44">
-                    {[{v:'critical',l:'Critical'},{v:'high',l:'High'},{v:'medium',l:'Medium'},{v:'low',l:'Low'}].map(o => (
-                      <DropdownMenuCheckboxItem
-                        key={o.v}
-                        checked={evFilterSeverity.includes(o.v)}
-                        onCheckedChange={() => toggleFilter(setEvFilterSeverity, o.v)}
-                        onSelect={(e) => e.preventDefault()}
-                      >
-                        {o.l}
-                      </DropdownMenuCheckboxItem>
-                    ))}
+                    <DropdownMenuRadioGroup
+                      value={evFilterSeverity || ANY}
+                      onValueChange={(v) => setEvFilterSeverity(v === ANY ? '' : v)}
+                    >
+                      <DropdownMenuRadioItem value={ANY}>All Severities</DropdownMenuRadioItem>
+                      {SEVERITY_OPTIONS.map(o => (
+                        <DropdownMenuRadioItem key={o.v} value={o.v}>{o.l}</DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <DropdownMenu>
@@ -517,44 +594,70 @@ export default function ThreatsPage() {
                     <Button
                       variant="outline"
                       size="lg"
-                      className={evFilterCategory.length > 0 ? undefined : 'text-muted-foreground'}
+                      className={evFilterCategory ? undefined : 'text-muted-foreground'}
                       title="Filter by category"
                     >
-                      {evFilterCategory.length === 0 ? 'All Categories' : `${evFilterCategory.length} selected`}
+                      {CATEGORY_OPTIONS.find(o => o.v === evFilterCategory)?.l ?? 'All Categories'}
                       <ChevronDown />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="max-h-64 w-48">
-                    {[{v:'sqli',l:'SQL Injection'},{v:'xss',l:'XSS'},{v:'path_traversal',l:'Path Traversal'},{v:'rce',l:'RCE'},{v:'scanner',l:'Scanner'},{v:'injection',l:'Injection'},{v:'sensitive_data',l:'Sensitive Data'},{v:'recon',l:'Recon'},{v:'dos',l:'DoS'},{v:'blocked_ip',l:'Blocked IP'}].map(o => (
-                      <DropdownMenuCheckboxItem
-                        key={o.v}
-                        checked={evFilterCategory.includes(o.v)}
-                        onCheckedChange={() => toggleFilter(setEvFilterCategory, o.v)}
-                        onSelect={(e) => e.preventDefault()}
-                      >
-                        {o.l}
-                      </DropdownMenuCheckboxItem>
-                    ))}
+                    <DropdownMenuRadioGroup
+                      value={evFilterCategory || ANY}
+                      onValueChange={(v) => setEvFilterCategory(v === ANY ? '' : v)}
+                    >
+                      <DropdownMenuRadioItem value={ANY}>All Categories</DropdownMenuRadioItem>
+                      {CATEGORY_OPTIONS.map(o => (
+                        <DropdownMenuRadioItem key={o.v} value={o.v}>{o.l}</DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                {(evFilterIp || evFilterSeverity.length > 0 || evFilterCategory.length > 0) && (
+                {(evFilterIp || evFilterSeverity || evFilterCategory) && (
                   <Button
                     variant="ghost"
                     size="lg"
-                    onClick={() => { setEvFilterIp(''); setEvFilterSeverity([]); setEvFilterCategory([]) }}
+                    onClick={() => { setEvFilterIp(''); setEvFilterSeverity(''); setEvFilterCategory('') }}
                   >
                     <X /> Clear
                   </Button>
                 )}
               </div>
-              <Button
-                variant="destructive"
-                size="lg"
-                onClick={handlePurgeEvents}
-              >
-                <Trash2 />
-                Purge All
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(evPage > 0 || evHasNextPage) && (
+                  <>
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      {evPage * EVENTS_PAGE + 1}–{evPage * EVENTS_PAGE + events.length}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      onClick={() => setEvPage(Math.max(0, evPage - 1))}
+                      disabled={evPage === 0 || eventsQuery.isFetching}
+                      title="Newer events"
+                    >
+                      Newer
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      onClick={() => setEvPage(evPage + 1)}
+                      disabled={!evHasNextPage || eventsQuery.isFetching}
+                      title="Older events"
+                    >
+                      Older
+                    </Button>
+                  </>
+                )}
+                <Button
+                  variant="destructive"
+                  size="lg"
+                  onClick={handlePurgeEvents}
+                >
+                  <Trash2 />
+                  Purge All
+                </Button>
+              </div>
             </div>
           }
         />

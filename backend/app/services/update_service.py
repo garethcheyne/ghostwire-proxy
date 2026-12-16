@@ -8,10 +8,12 @@ This service handles:
 - Tracking update status and history
 """
 
+import asyncio
 import json
 import logging
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import semver
@@ -36,6 +38,42 @@ BASE_IMAGES = {
     "postgres": {"image": "postgres", "tag": "16-alpine"},
     "redis": {"image": "redis", "tag": "7-alpine"},
 }
+
+
+# Full results of the last successful checks (the summary for the update banner is
+# the "ghostwire:update_check" hash). Written by every live check (the background
+# checker, POST /check-now, a forced GET); read by GET /check/app and
+# /check/base-images so opening the Updates page doesn't call GitHub / Docker Hub.
+APP_CHECK_KEY = "ghostwire:update_check:app"
+IMAGES_CHECK_KEY = "ghostwire:update_check:base_images"
+# Used when the update settings can't be read.
+DEFAULT_CHECK_MAX_AGE = 6 * 3600
+
+
+async def _cache_read(key: str, max_age: int) -> Any | None:
+    """The stored result under ``key`` if it is younger than ``max_age`` seconds."""
+    try:
+        redis = await get_redis()
+        raw = await redis.get(key)
+        if not raw:
+            return None
+        data = json.loads(raw)
+        checked_at = datetime.fromisoformat(data["checked_at"])
+        if (datetime.now(UTC) - checked_at).total_seconds() > max_age:
+            return None
+        return data["result"]
+    except Exception:
+        logger.debug("Could not read %s", key, exc_info=True)
+        return None
+
+
+async def _cache_write(key: str, result: Any, ttl: int) -> None:
+    try:
+        redis = await get_redis()
+        payload = {"checked_at": datetime.now(UTC).isoformat(), "result": result}
+        await redis.set(key, json.dumps(payload), ex=max(int(ttl), 60))
+    except Exception:
+        logger.debug("Could not store %s", key, exc_info=True)
 
 
 # CalVer pattern: YYYY.MM.DD.HHMM
@@ -173,68 +211,117 @@ class UpdateService:
             logger.error(f"Failed to check for app updates: {e}")
             result["error"] = str(e)
 
+        if not result["error"]:
+            await _cache_write(APP_CHECK_KEY, result, await self._cache_ttl(db))
         return result
 
     async def check_for_base_image_updates(self, db: AsyncSession | None = None) -> list[dict]:
         """
         Check for base image updates using Docker registry API.
 
-        Returns list of containers with their update status.
+        All images are checked at once. Returns list of containers with their update
+        status, and stores the registry answers for get_base_image_updates.
         """
+        stored = await self._stored_digests(db)
+        latest = await asyncio.gather(*(self._latest_digest(info) for info in BASE_IMAGES.values()))
+        found = {c: lat for c, lat in zip(BASE_IMAGES, latest, strict=True)}
+        if not any(err for _, err in latest):
+            await _cache_write(
+                IMAGES_CHECK_KEY,
+                {c: {"latest_digest": d, "error": e} for c, (d, e) in found.items()},
+                await self._cache_ttl(db),
+            )
+        return self._image_results(stored, found)
+
+    async def get_base_image_updates(self, db: AsyncSession | None = None, *, force: bool = False) -> list[dict]:
+        """Base image status from the last registry check when it is recent enough
+        (the background checker refreshes it every check interval); live otherwise
+        or when ``force``. Current digests always come from the database."""
+        if not force:
+            cached = await _cache_read(IMAGES_CHECK_KEY, await self._max_age(db))
+            if cached is not None and set(cached) >= set(BASE_IMAGES):
+                found = {c: (cached[c].get("latest_digest"), cached[c].get("error")) for c in BASE_IMAGES}
+                return self._image_results(await self._stored_digests(db), found)
+        return await self.check_for_base_image_updates(db)
+
+    async def get_app_updates(self, db: AsyncSession | None = None, *, force: bool = False) -> dict:
+        """App releases from the last GitHub check when it is recent enough; live
+        otherwise or when ``force``."""
+        if not force:
+            cached = await _cache_read(APP_CHECK_KEY, await self._max_age(db))
+            if cached is not None:
+                # The running version may have changed since (an update was applied).
+                cached["current_version"] = APP_VERSION
+                if cached.get("latest_version"):
+                    try:
+                        cached["update_available"] = _parse_version_tuple(
+                            cached["latest_version"]
+                        ) > _parse_version_tuple(APP_VERSION)
+                    except Exception:
+                        logger.debug("Version comparison failed", exc_info=True)
+                return cached
+        return await self.check_for_app_updates(db)
+
+    @staticmethod
+    def _image_results(stored: dict[str, str | None], found: dict[str, tuple[str | None, str | None]]) -> list[dict]:
         results = []
-
         for container, image_info in BASE_IMAGES.items():
-            image_result = {
-                "container": container,
-                "image": f"{image_info['image']}:{image_info['tag']}",
-                "update_available": False,
-                "current_digest": None,
-                "latest_digest": None,
-                "error": None,
-            }
-
-            try:
-                # Get stored digest from database
-                if db:
-                    stored = await db.execute(
-                        select(BaseImageVersion).where(BaseImageVersion.container_name == container)
-                    )
-                    stored_version = stored.scalar_one_or_none()
-                    if stored_version:
-                        image_result["current_digest"] = stored_version.current_digest
-
-                # Get latest digest from Docker Hub
-                image_name = image_info["image"]
-                tag = image_info["tag"]
-
-                # Parse namespace
-                if "/" in image_name:
-                    namespace, name = image_name.split("/", 1)
-                else:
-                    namespace = "library"
-                    name = image_name
-
-                # Get auth token
-                token = await self._get_docker_hub_token(namespace, name)
-                if token:
-                    digest = await self._get_image_digest(namespace, name, tag, token)
-                    image_result["latest_digest"] = digest
-
-                    # Compare digests
-                    if (
-                        image_result["current_digest"]
-                        and image_result["latest_digest"]
-                        and image_result["current_digest"] != image_result["latest_digest"]
-                    ):
-                        image_result["update_available"] = True
-
-            except Exception as e:
-                logger.error(f"Failed to check base image {container}: {e}")
-                image_result["error"] = str(e)
-
-            results.append(image_result)
-
+            current = stored.get(container)
+            latest, error = found.get(container, (None, None))
+            results.append(
+                {
+                    "container": container,
+                    "image": f"{image_info['image']}:{image_info['tag']}",
+                    "update_available": bool(current and latest and current != latest),
+                    "current_digest": current,
+                    "latest_digest": latest,
+                    "error": error,
+                }
+            )
         return results
+
+    async def _stored_digests(self, db: AsyncSession | None) -> dict[str, str | None]:
+        if db is None:
+            return {}
+        try:
+            rows = (await db.execute(select(BaseImageVersion.container_name, BaseImageVersion.current_digest))).all()
+        except Exception as e:
+            logger.error(f"Failed to read stored base image digests: {e}")
+            return {}
+        return {name: digest for name, digest in rows}
+
+    async def _latest_digest(self, image_info: dict) -> tuple[str | None, str | None]:
+        """(latest digest, error) for one image from Docker Hub."""
+        image_name = image_info["image"]
+        tag = image_info["tag"]
+        # Parse namespace
+        if "/" in image_name:
+            namespace, name = image_name.split("/", 1)
+        else:
+            namespace = "library"
+            name = image_name
+        try:
+            token = await self._get_docker_hub_token(namespace, name)
+            if not token:
+                return None, None
+            return await self._get_image_digest(namespace, name, tag, token), None
+        except Exception as e:
+            logger.error(f"Failed to check base image {image_name}:{tag}: {e}")
+            return None, str(e)
+
+    async def _max_age(self, db: AsyncSession | None) -> int:
+        """How old a stored check may be: the background check interval."""
+        if db is not None:
+            try:
+                settings = await self.get_settings(db)
+                if settings and settings.check_interval_hours:
+                    return int(settings.check_interval_hours) * 3600
+            except Exception:
+                logger.debug("Could not read update settings", exc_info=True)
+        return DEFAULT_CHECK_MAX_AGE
+
+    async def _cache_ttl(self, db: AsyncSession | None) -> int:
+        return 2 * await self._max_age(db)
 
     async def _get_docker_hub_token(self, namespace: str, name: str) -> str | None:
         """Get Docker Hub authentication token for image access."""

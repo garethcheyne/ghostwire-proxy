@@ -116,6 +116,8 @@ export function UpdatesTab() {
   useEffect(() => {
     if (!activeUpdate || ['completed', 'failed'].includes(activeUpdate.status)) return
     const interval = setInterval(async () => {
+      // Skip ticks while the tab is hidden; the next visible tick catches up.
+      if (document.hidden) return
       try {
         const res = await api.get(`/api/updates/status/${activeUpdate.id}`)
         setActiveUpdate(res.data)

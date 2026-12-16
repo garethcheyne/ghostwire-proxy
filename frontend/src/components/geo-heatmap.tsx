@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Globe } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
 import api from '@/lib/api'
@@ -222,6 +223,10 @@ function MapContent({ data, threatData, cityData, showCountry, showCity, showThr
   )
 }
 
+const GEO_STALE_MS = 5 * 60_000
+const EMPTY_GEO: GeoData[] = []
+const EMPTY_CITIES: CityGeoData[] = []
+
 export default function GeoHeatmap({
   proxyHostId,
   days = 30,
@@ -231,49 +236,45 @@ export default function GeoHeatmap({
   days?: number
   showThreats?: boolean
 }) {
-  const [data, setData] = useState<GeoData[]>([])
-  const [threatData, setThreatData] = useState<GeoData[]>([])
-  const [cityData, setCityData] = useState<CityGeoData[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
   const [layerCountry, setLayerCountry] = useState(true)
   const [layerCity, setLayerCity] = useState(true)
   const [layerThreats, setLayerThreats] = useState(true)
 
-  useEffect(() => {
-    const params = new URLSearchParams()
-    params.set('days', String(days))
-    if (proxyHostId) params.set('proxy_host_id', proxyHostId)
+  // Cached for 5 minutes: these are aggregate scans, and Radix tabs unmount this component when
+  // the user leaves the tab, so without a cache every return to the tab ran them again.
+  const params = new URLSearchParams({ days: String(days) })
+  if (proxyHostId) params.set('proxy_host_id', proxyHostId)
+  const countryQuery = useQuery({
+    queryKey: ['geo', 'countries', days, proxyHostId ?? null],
+    queryFn: async () => (await api.get<GeoData[]>(`/api/traffic/geo/heatmap?${params}`)).data,
+    staleTime: GEO_STALE_MS,
+  })
+  const cityQuery = useQuery({
+    queryKey: ['geo', 'cities', days, proxyHostId ?? null],
+    queryFn: async () => (await api.get<CityGeoData[]>(`/api/traffic/geo/city-heatmap?${params}`)).data,
+    staleTime: GEO_STALE_MS,
+  })
+  const threatQuery = useQuery({
+    queryKey: ['geo', 'threats', days],
+    queryFn: async () => (await api.get<GeoData[]>(`/api/waf/threats/geo?days=${days}`)).data,
+    staleTime: GEO_STALE_MS,
+    enabled: showThreats,
+  })
 
-    const fetches: Promise<void>[] = [
-      api.get(`/api/traffic/geo/heatmap?${params}`)
-        .then(res => setData(res.data))
-        .catch(err => {
-          console.error('Failed to load geo data:', err)
-          setLoadError(true)
-        }),
-      api.get(`/api/traffic/geo/city-heatmap?${params}`)
-        .then(res => setCityData(res.data))
-        .catch(err => console.error('Failed to load city geo data:', err)),
-    ]
-
-    if (showThreats) {
-      fetches.push(
-        api.get(`/api/waf/threats/geo?days=${days}`)
-          .then(res => setThreatData(res.data))
-          .catch(err => console.error('Failed to load threat geo data:', err))
-      )
-    }
-
-    Promise.all(fetches).finally(() => setIsLoading(false))
-  }, [proxyHostId, days, showThreats])
+  const data = countryQuery.data ?? EMPTY_GEO
+  const cityData = cityQuery.data ?? EMPTY_CITIES
+  const threatData = (showThreats ? threatQuery.data : undefined) ?? EMPTY_GEO
+  // Wait for each request that was made (as before, one map render with every layer).
+  const isLoading =
+    countryQuery.isPending || cityQuery.isPending || (showThreats && threatQuery.isPending)
+  const loadError = countryQuery.isError
 
   if (isLoading) {
     return <Skeleton className="h-[700px] w-full rounded-xl" aria-label="Loading geographic data" />
   }
 
   if (loadError && data.length === 0 && threatData.length === 0) {
-    return <LoadError what="geographic data" />
+    return <LoadError what="geographic data" onRetry={() => { void countryQuery.refetch() }} />
   }
 
   if (data.length === 0 && threatData.length === 0) {

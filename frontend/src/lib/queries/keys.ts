@@ -62,6 +62,12 @@ export const wafKeys = {
 export const analyticsKeys = {
   all: ['analytics'] as const,
   authErrors: (period: string) => [...analyticsKeys.all, 'auth-errors', period] as const,
+  dashboard: (period: string, hostId: string) =>
+    [...analyticsKeys.all, 'dashboard', period, hostId] as const,
+  realtime: () => [...analyticsKeys.all, 'realtime'] as const,
+  trends: (hostId: string) => [...analyticsKeys.all, 'trends', hostId] as const,
+  security: (section: string, period: string) =>
+    [...analyticsKeys.all, 'security', section, period] as const,
 }
 
 export const firewallKeys = {

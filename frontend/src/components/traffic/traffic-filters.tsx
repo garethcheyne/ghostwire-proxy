@@ -18,6 +18,7 @@ import {
   activeFilterCount,
   useTrafficBackends,
   useTrafficTop,
+  TOP_COUNTRIES_LIMIT,
   type RangePreset,
   type TrafficFilters,
 } from '@/lib/queries/traffic'
@@ -69,7 +70,7 @@ export function TrafficFiltersBar({ filters, onChange, locked = {} }: TrafficFil
     [filters.range, filters.start, filters.end]
   )
   const { data: backends } = useTrafficBackends(rangeOnly, 'hostport', !locked.backend)
-  const { data: countries } = useTrafficTop(rangeOnly, 'country', 50)
+  const { data: countries } = useTrafficTop(rangeOnly, 'country', TOP_COUNTRIES_LIMIT)
 
   const hostOptions: MultiOption[] = (hostsData?.items ?? []).map((h) => ({
     value: h.id,

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useTrafficStats } from '@/lib/queries/dashboard'
-import { useTrafficLogs } from '@/lib/queries/traffic'
+import { useTrafficLogs, LOGS_RANGES, type LogsRange } from '@/lib/queries/traffic'
 import { useDebounced } from '@/lib/use-debounced'
 import { trafficKeys, proxyHostKeys } from '@/lib/queries/keys'
 import { toastSuccess, toastError } from '@/lib/toast'
@@ -23,6 +23,7 @@ import api from '@/lib/api'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress } from '@/components/ip-address'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { StatCard } from '@/components/stat-card'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
 import { Modal, ModalBody } from '@/components/ui/modal'
@@ -50,6 +51,7 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
   const debouncedSearch = useDebounced(searchQuery)
   const [selectedHost, setSelectedHost] = useState('')
   const [selectedStatus, setSelectedStatus] = useState('')
+  const [range, setRange] = useState<LogsRange>('24h')
   const [page, setPage] = useState(1)
   const limit = 50
 
@@ -72,6 +74,7 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
     proxyHostId: selectedHost || undefined,
     statusClass: selectedStatus || undefined,
     search: debouncedSearch || undefined,
+    range,
   })
   const logs: TrafficLog[] = logsData?.items ?? []
   const totalPages = Math.max(1, Math.ceil((logsData?.total ?? 0) / limit))
@@ -176,6 +179,16 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
               <option key={host.id} value={host.id}>{host.domain_names[0]}</option>
             ))}
           </select>
+          <Select value={range} onValueChange={(v) => { setRange(v as LogsRange); setPage(1) }}>
+            <SelectTrigger aria-label="Time range" className="w-28">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LOGS_RANGES.map((r) => (
+                <SelectItem key={r} value={r}>Last {r}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <select
             value={selectedStatus}
             onChange={(e) => { setSelectedStatus(e.target.value); setPage(1) }}

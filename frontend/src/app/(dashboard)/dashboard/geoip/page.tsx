@@ -18,6 +18,7 @@ import {
   CheckCircle,
 } from 'lucide-react'
 import api from '@/lib/api'
+import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress } from '@/components/ip-address'
 import { COUNTRIES, COUNTRY_MAP } from '@/lib/countries'
@@ -58,11 +59,6 @@ interface GeoipSettings {
   enabled: boolean
 }
 
-interface ProxyHostBasic {
-  id: string
-  domain_names: string[]
-}
-
 interface LookupResult {
   ip: string
   country_code: string | null
@@ -85,7 +81,8 @@ const actionColors: Record<string, string> = {
 
 export default function GeoIPPage() {
   const [rules, setRules] = useState<GeoipRule[]>([])
-  const [hosts, setHosts] = useState<ProxyHostBasic[]>([])
+  // Every host (not the API's default first 50), from the shared React Query cache.
+  const { data: hosts = [] } = useAllProxyHosts()
   const [settings, setSettings] = useState<GeoipSettings | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -131,10 +128,7 @@ export default function GeoIPPage() {
     }
   }
 
-  usePageData(() => {
-    fetchData()
-    api.get('/api/proxy-hosts').then(res => setHosts(res.data)).catch(() => {})
-  })
+  usePageData(() => fetchData())
 
   const resetForm = () => {
     setFormName('')

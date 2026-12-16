@@ -1,7 +1,7 @@
 # 14 — Admin pages are slow because they scan raw traffic logs
 
 **Severity:** High
-**Status:** Not started (reviewed 2026-12-17)
+**Status:** Partly done (2026-12-17): everything except the new rollup tables, which are deferred. See *What shipped* at the end.
 **Answers:** "the UI takes time to render" / "pages are slow to load"
 
 ## TL;DR
@@ -35,6 +35,12 @@ approximations of each endpoint's main query, run read-only in `psql`:
 | Traffic page top path / IP / country, 7d | `GROUP BY request_uri` over raw rows; the page fires 3-4 at once (`traffic_query.py:557-591`) | 7.1 s each |
 | System page throughput, 7d | raw epoch-bucket `GROUP BY` (`system_service.py:434-446`) | 1.8 s (24h: 0.28 s) |
 | System page, every 30 s | `SELECT count(*) FROM traffic_logs` (`system_service.py:350`) | 0.27 s |
+
+**Re-measured 2026-12-17 on the new VM (192.168.0.8, its own disk, same data):** host-report p95
+5.7 s, visitors 14d 1.8 s, auth errors 30d 0.09 s, geo 7d 0.28 s, top paths 7d 0.32 s. Moving off .13
+took away most of the cost; the host report (about 20 of those 5.7 s aggregates at once on 2 vCPUs)
+and the UI-side problems remain. The new rollup tables in "Suggested order" step 3 are deferred
+until a raw query is slow again on the VM.
 
 Table and index sizes (`pg_stat_user_tables`, `pg_stat_user_indexes`):
 
@@ -235,3 +241,45 @@ hidden tabs. The trouble is the pages that don't use it.
 
 Re-measure the table above afterwards on the new VM (192.168.0.8). Moving off .13 takes away the
 disk contention by itself, so compare against a fresh baseline there before calling a fix done.
+
+## What shipped (2026-12-17)
+
+Steps 1, 2, 4 and 5 are done, and so is the index drop from step 3 (migration 0025). The rest of
+step 3 is **deferred**:
+
+- the new rollups (hourly distinct visitors, country, browser, referrer) and their backfill;
+- the partial 401/403 index;
+- `(client_ip, timestamp)` in place of `ix_traffic_logs_client_ip`.
+
+After moving to the new VM, the worst raw queries take seconds rather than minutes. Picking these
+back up should depend on fresh numbers from production.
+
+- **Host report:** totals, status codes, bytes, bots, latency and the time series now read the
+  rollup.
+  - Distinct visitors, paths, geography and referrers stay raw, but run in a few merged passes,
+    limited to 3 at a time and with a 20 s timeout each.
+  - A section that times out comes back marked `degraded`, and the page says so.
+  - p50, p95 and p99 are now estimated from the rollup's histogram.
+- **System page:**
+  - row counts come from `n_live_tup`;
+  - CPU is sampled without blocking;
+  - the parts are gathered concurrently;
+  - the response is cached for 15 s;
+  - throughput comes from the rollup;
+  - metrics are downsampled to about 300 points.
+- **Geo and auth errors:** cached by period, with statement timeouts. The 401/403 counts come from
+  the rollup.
+- **Updates:** served from Redis within the check interval; `?force=true` for a live check.
+- **Write path:**
+  - upstream servers are cached in memory (`services/upstream_lookup.py`);
+  - honeypot enrichment runs in the background;
+  - log-type commits use `synchronous_commit off`.
+- **Small stats:** agent detection, honeypot, WAF by host and the known-IP report each use one or
+  two queries, with 30 s caches where it makes sense.
+- **UI:**
+  - auth gate in `proxy.ts`, and the layout renders straight away;
+  - React Query everywhere, with no polling of hidden tabs;
+  - the Security tab is split into independent queries;
+  - honeypot lists come without payloads;
+  - the geo map only loads when asked for;
+  - proxy hosts are fetched in pages.

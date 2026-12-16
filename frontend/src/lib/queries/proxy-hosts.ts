@@ -26,6 +26,31 @@ export function useProxyHosts(params: ListParams = {}) {
   })
 }
 
+/** The API's largest page (`limit` is capped at 100 in backend/app/api/routes/proxy_hosts.py). */
+export const PROXY_HOSTS_MAX_PAGE = 100
+
+/**
+ * Every proxy host, for host pickers and name lookups. Reads pages of 100 until X-Total-Count is
+ * reached (one request on almost every install). Under proxyHostKeys.lists(), so host writes
+ * invalidate it like the paged lists.
+ */
+export function useAllProxyHosts() {
+  return useQuery({
+    queryKey: [...proxyHostKeys.lists(), 'all'] as const,
+    queryFn: async () => {
+      const first = await fetchProxyHosts({ limit: PROXY_HOSTS_MAX_PAGE })
+      const items = [...first.items]
+      while (items.length < first.total) {
+        const next = await fetchProxyHosts({ skip: items.length, limit: PROXY_HOSTS_MAX_PAGE })
+        if (next.items.length === 0) break
+        items.push(...next.items)
+      }
+      return items
+    },
+    staleTime: 60_000,
+  })
+}
+
 export function useProxyHostGroups() {
   return useQuery({
     queryKey: proxyHostKeys.groups(),

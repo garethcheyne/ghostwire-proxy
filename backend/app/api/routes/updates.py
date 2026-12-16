@@ -4,7 +4,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,29 +124,33 @@ class UpdateSettingsUpdate(BaseModel):
 
 @router.get("/check/app", response_model=CheckAppUpdatesResponse)
 async def check_app_updates(
+    force: bool = Query(False, description="Ask GitHub now instead of using the last check"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Check for available application updates.
 
-    Queries GitHub releases and returns available versions.
+    Served from the last GitHub check (the background checker repeats it every
+    check interval); queries GitHub live when that is missing, stale or ``force``.
     """
-    result = await update_service.check_for_app_updates(db)
+    result = await update_service.get_app_updates(db, force=force)
     return CheckAppUpdatesResponse(**result)
 
 
 @router.get("/check/base-images", response_model=list[BaseImageInfo])
 async def check_base_image_updates(
+    force: bool = Query(False, description="Ask Docker Hub now instead of using the last check"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Check for available base image updates.
 
-    Queries Docker registries for new image digests.
+    Served from the last registry check when recent; queries Docker Hub (all
+    images at once) when that is missing, stale or ``force``.
     """
-    results = await update_service.check_for_base_image_updates(db)
+    results = await update_service.get_base_image_updates(db, force=force)
     return [BaseImageInfo(**r) for r in results]
 
 
