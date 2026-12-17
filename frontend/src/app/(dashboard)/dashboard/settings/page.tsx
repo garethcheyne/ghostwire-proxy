@@ -734,7 +734,9 @@ export default function SettingsPage() {
 
 
       {/* Network: LAN gateway (NAT loopback) addresses */}
-      <NetworkCard />
+      <NetworkCard
+        onTrustedRemoved={(removed) => setTrustedIps((current) => current.filter((ip) => !removed.includes(ip)))}
+      />
 
       {/* Trusted IPs */}
       <div className="rounded-xl border border-border bg-card p-6">

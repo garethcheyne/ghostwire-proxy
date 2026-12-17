@@ -9,8 +9,15 @@ import { analyticsKeys, networkKeys, trafficKeys } from './keys'
 export interface NetworkSettings {
   /** IPs or CIDRs of the router that stands in for LAN devices (NAT loopback). */
   lan_gateway_ips: string[]
-  /** The busiest private client IP of the last hour, offered to admins; null otherwise. */
-  suggestion: { ip: string; requests: number } | null
+  /**
+   * Offered to admins (null otherwise): this server's default gateway ("host_gateway") when it
+   * isn't in the list yet, else the busiest private client IP of the last hour ("traffic").
+   */
+  suggestion: { ip: string; requests: number; source?: 'host_gateway' | 'traffic' } | null
+  /** This server's default gateway, as the install/upgrade scripts found it; null when unknown. */
+  host_gateway?: string | null
+  /** PUT only: addresses taken off Trusted IPs because they are now LAN gateways. */
+  removed_from_trusted?: string[]
 }
 
 /**

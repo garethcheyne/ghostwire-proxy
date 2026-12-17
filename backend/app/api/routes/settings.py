@@ -341,7 +341,7 @@ class NetworkSettingsChange(BaseModel):
 
 async def _network_view(db: AsyncSession, user: User, gateways: list[str]) -> dict:
     suggestion = await lan_gateway.suggest(db, gateways) if user.role == "admin" else None
-    return {"lan_gateway_ips": gateways, "suggestion": suggestion}
+    return {"lan_gateway_ips": gateways, "suggestion": suggestion, "host_gateway": lan_gateway.host_gateway()}
 
 
 @router.get("/network")
@@ -370,6 +370,8 @@ async def update_network_settings(
         saved = await lan_gateway.save(db, data.lan_gateway_ips)
     except lan_gateway.LanGatewayError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from None
+    # A trusted address isn't logged at all; a gateway's traffic is logged as internal.
+    removed = await lan_gateway.drop_from_trusted(db, saved)
     db.add(
         AuditLog(
             user_id=current_user.id,
@@ -377,14 +379,15 @@ async def update_network_settings(
             action="lan_gateway_updated",
             ip_address=get_client_ip(request),
             user_agent=request.headers.get("user-agent"),
-            details=f"LAN gateway addresses: {', '.join(saved) or '(none)'}",
+            details=f"LAN gateway addresses: {', '.join(saved) or '(none)'}"
+            + (f"; removed from Trusted IPs: {', '.join(removed)}" if removed else ""),
         )
     )
     await db.commit()
     await _notify_nginx_reload()
     # Re-rolls only when the list differs from the one the summaries were computed with.
     await traffic_rollup_service.ensure_reroll()
-    return await _network_view(db, current_user, saved)
+    return {**(await _network_view(db, current_user, saved)), "removed_from_trusted": removed}
 
 
 @router.get("/{key}", response_model=SettingResponse)

@@ -141,7 +141,18 @@ class TestRoutes:
         assert lan_gateway.get_list() == ["192.168.0.1", "10.0.0.0/30"]
         r = await client.get("/api/settings/network", headers=auth_headers)
         assert r.status_code == 200
-        assert r.json() == {"lan_gateway_ips": ["192.168.0.1", "10.0.0.0/30"], "suggestion": None}
+        assert r.json() == {"lan_gateway_ips": ["192.168.0.1", "10.0.0.0/30"], "suggestion": None, "host_gateway": None}
+
+    async def test_saving_takes_gateways_off_trusted_ips(self, client, auth_headers, db_session):
+        db_session.add(Setting(key="trusted_ips", value=json.dumps(["203.0.113.7", GATEWAY, "192.168.0.0/24"])))
+        await db_session.commit()
+        r = await client.put("/api/settings/network", headers=auth_headers, json={"lan_gateway_ips": [GATEWAY]})
+        assert r.status_code == 200, r.text
+        assert r.json()["removed_from_trusted"] == [GATEWAY]
+        db_session.expire_all()
+        stored = (await db_session.get(Setting, "trusted_ips")).value
+        # A trusted range is never removed, only single addresses.
+        assert json.loads(stored) == ["203.0.113.7", "192.168.0.0/24"]
 
     async def test_invalid_entry_is_422(self, client, auth_headers):
         r = await client.put("/api/settings/network", headers=auth_headers, json={"lan_gateway_ips": ["192.168.0.999"]})
@@ -181,7 +192,7 @@ class TestSuggestion:
         db_session.add_all([_log(host, 2, GATEWAY) for _ in range(5)])
         await db_session.commit()
         r = await client.get("/api/settings/network", headers=auth_headers)
-        assert r.json()["suggestion"] == {"ip": GATEWAY, "requests": 6}
+        assert r.json()["suggestion"] == {"ip": GATEWAY, "requests": 6, "source": "traffic"}
 
     async def test_already_listed_addresses_are_not_suggested(self, db_session, traffic):
         assert (await lan_gateway.suggest(db_session, [GATEWAY]))["ip"] == "10.0.0.2"
@@ -389,3 +400,89 @@ class TestReroll:
         assert rollup._reroll_again is True
         await first
         assert await rollup.applied_gateways(db_session) == [GATEWAY]
+
+
+# ── Detection from the host's default gateway ────────────────────────────────────────
+
+
+@pytest.fixture
+def host_gw(monkeypatch):
+    from app.core.config import settings
+
+    def set_to(value):
+        monkeypatch.setattr(settings, "host_default_gateway", value)
+
+    return set_to
+
+
+class TestHostGateway:
+    def test_only_private_non_docker_addresses_count(self, host_gw):
+        for value, expected in (
+            ("192.168.0.1", "192.168.0.1"),
+            (" 10.1.1.1 ", "10.1.1.1"),
+            ("", None),
+            ("junk", None),
+            ("203.0.113.1", None),
+            ("172.17.0.1", None),
+        ):
+            host_gw(value)
+            assert lan_gateway.host_gateway() == expected, value
+
+    async def test_suggested_first_even_with_no_traffic(self, client, auth_headers, host_gw):
+        host_gw("192.168.1.254")
+        r = await client.get("/api/settings/network", headers=auth_headers)
+        assert r.json()["suggestion"] == {"ip": "192.168.1.254", "requests": 0, "source": "host_gateway"}
+        assert r.json()["host_gateway"] == "192.168.1.254"
+
+    async def test_not_suggested_once_listed(self, db_session, traffic, host_gw):
+        host_gw(GATEWAY)
+        assert (await lan_gateway.suggest(db_session, []))["source"] == "host_gateway"
+        assert (await lan_gateway.suggest(db_session, [GATEWAY]))["ip"] == "10.0.0.2"
+
+
+class TestAutoDetect:
+    async def test_saved_once_when_outside_visitors_keep_their_address(self, db_session, traffic, host_gw):
+        host_gw(GATEWAY)
+        db_session.add(Setting(key="trusted_ips", value=json.dumps([GATEWAY, "203.0.113.7"])))
+        await db_session.commit()
+        assert await lan_gateway.auto_detect(db_session) == GATEWAY
+        assert lan_gateway.get_list() == [GATEWAY]
+        assert await lan_gateway.load(db_session) == [GATEWAY]
+        db_session.expire_all()
+        assert json.loads((await db_session.get(Setting, "trusted_ips")).value) == ["203.0.113.7"]
+        audit = (
+            await db_session.execute(text("SELECT details FROM audit_logs WHERE action = 'lan_gateway_auto_detected'"))
+        ).scalar_one()
+        assert GATEWAY in audit and "Trusted IPs" in audit
+        # Once only: a second pass does nothing.
+        assert await lan_gateway.auto_detect(db_session) is None
+
+    async def test_never_overrides_a_saved_list_even_an_empty_one(self, db_session, traffic, host_gw):
+        host_gw(GATEWAY)
+        await _store(db_session, [])
+        assert await lan_gateway.auto_detect(db_session) is None
+        assert await lan_gateway.load(db_session) == []
+
+    async def test_waits_for_outside_visitors(self, db_session, host_gw):
+        """A router that rewrites every forwarded request's source would make the gateway every
+        visitor: with no public addresses seen, nothing is saved."""
+        host_gw(GATEWAY)
+        host = ProxyHost(
+            id=str(uuid.uuid4()),
+            domain_names=["b.example.test"],
+            forward_scheme="http",
+            forward_host="10.0.0.5",
+            forward_port=8080,
+        )
+        db_session.add(host)
+        await db_session.flush()
+        db_session.add_all([_log(host.id, i, GATEWAY) for i in range(50)])
+        db_session.add_all([_log(host.id, i, "100.64.0.9") for i in range(30)])  # CGNAT isn't public
+        db_session.add(_log(host.id, 1, "unknown"))
+        await db_session.commit()
+        assert await lan_gateway.auto_detect(db_session) is None
+        assert await lan_gateway.load(db_session) == []
+
+    async def test_needs_a_host_gateway(self, db_session, traffic, host_gw):
+        host_gw("")
+        assert await lan_gateway.auto_detect(db_session) is None

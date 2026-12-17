@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: str = "http://localhost:88,http://localhost:3000"
 
+    # This server's default gateway (the LAN router), read from the host by the install and
+    # upgrade scripts: the containers only see Docker's. Offered as the LAN gateway, and set as
+    # one automatically once (app.services.lan_gateway.auto_detect).
+    host_default_gateway: str = ""
+
     # OpenResty
     nginx_config_path: str = "/data/nginx-configs"
     certificates_path: str = "/data/certificates"

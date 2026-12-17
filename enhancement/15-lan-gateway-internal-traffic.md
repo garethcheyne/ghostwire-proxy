@@ -99,5 +99,17 @@ report.
 - **Re-rolling:** the rollups are re-rolled one day at a time in the background when the saved
   list first differs from the list they were built with. Until that finishes, rollup-based
   figures can still count gateway traffic.
-- **First-run setup has no gateway step.** Setup is only the create-admin form, and a new install
-  has no traffic to suggest a gateway from.
+- **First-run setup has no gateway step.** Detection covers it instead (below).
+
+**Auto-detection (added the same day, at Gareth's request):**
+- The install and upgrade scripts write the VM's default gateway to `.env` as
+  `HOST_DEFAULT_GATEWAY` (the containers can only see Docker's).
+- Settings › Network offers that address first.
+- The API also saves it once, by itself, when no list has ever been saved and at least 20
+  requests from public addresses arrived in the last day. That check matters: a router that
+  rewrites the source of all forwarded traffic would make the gateway every visitor.
+- Saving a gateway, by hand or automatically, takes it off Trusted IPs, so it is logged as
+  internal instead of skipped.
+
+**Production cut-over, 2026-12-17 05:39 UTC:** 192.168.0.1 was saved as the gateway and removed
+from Trusted IPs. The 30-day re-roll took about 30 s (709 of 720 hours had gateway traffic).

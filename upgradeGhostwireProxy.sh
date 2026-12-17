@@ -111,6 +111,11 @@ app_cve_mitigate() {
 # Admin sign-in (Better Auth) needs a secret. docker-compose.yml falls back to NEXTAUTH_SECRET, then
 # JWT_SECRET, so existing installs keep their sessions; only when none is set, make one.
 app_preflight() {
+  auth_secret_preflight
+  default_gateway_preflight
+}
+
+auth_secret_preflight() {
   local secret
   if [ -n "$(env_value BETTER_AUTH_SECRET)" ] || [ -n "$(env_value NEXTAUTH_SECRET)" ] || [ -n "$(env_value JWT_SECRET)" ]; then
     return 0
@@ -123,6 +128,25 @@ app_preflight() {
   [ -n "$secret" ] || secret=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48)
   printf '\n# Signs admin session cookies (added by upgradeGhostwireProxy.sh on %s)\nBETTER_AUTH_SECRET=%s\n' "$(date +%F)" "$secret" >> .env
   ok "Added BETTER_AUTH_SECRET to .env (admin sign-in)."
+}
+
+# The LAN router, which the containers can't see: the API offers it as the LAN gateway
+# (Settings > Network). Kept current, as the host's network can change between upgrades.
+default_gateway_preflight() {
+  local gateway
+  gateway=$(ip -4 route show default 2> /dev/null | awk '{ print $3; exit }') || true
+  case "$gateway" in *[!0-9.]* | "") return 0 ;; esac
+  [ "$(env_value HOST_DEFAULT_GATEWAY)" != "$gateway" ] || return 0
+  if [ "$CHECK" = true ]; then
+    info "Would set HOST_DEFAULT_GATEWAY=$gateway in .env (LAN gateway detection)."
+    return 0
+  fi
+  if grep -qE '^[[:space:]]*(export[[:space:]]+)?HOST_DEFAULT_GATEWAY=' "$PROJECT_DIR/.env"; then
+    sed -i -E "s|^[[:space:]]*(export[[:space:]]+)?HOST_DEFAULT_GATEWAY=.*|HOST_DEFAULT_GATEWAY=$gateway|" "$PROJECT_DIR/.env"
+  else
+    printf '\n# This server\x27s default gateway, the LAN router (upgradeGhostwireProxy.sh keeps it current)\nHOST_DEFAULT_GATEWAY=%s\n' "$gateway" >> "$PROJECT_DIR/.env"
+  fi
+  ok "HOST_DEFAULT_GATEWAY=$gateway in .env (LAN gateway detection)."
 }
 
 # The API first (it runs the migrations), then the rest: a UI that starts before the API is up

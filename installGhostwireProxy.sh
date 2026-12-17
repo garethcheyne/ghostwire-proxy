@@ -90,7 +90,12 @@ app_env() {
   if [ "$origin" = http://localhost:88 ]; then env_set CORS_ORIGINS "$origin"; else env_set CORS_ORIGINS "$origin,http://localhost:88"; fi
   env_set LETSENCRYPT_EMAIL "$GW_ADMIN_EMAIL"
   env_set VAPID_EMAIL "mailto:$GW_ADMIN_EMAIL"
+  # The LAN router: the containers can't see it (Settings > Network offers it as the LAN gateway).
+  env_set HOST_DEFAULT_GATEWAY "$(default_gateway)"
 }
+
+# This host's IPv4 default gateway, or nothing.
+default_gateway() { ip -4 route show default 2> /dev/null | awk '{ print $3; exit }' || true; }
 
 app_ready() { APP_URL=$(env_value NEXTAUTH_URL); }
 

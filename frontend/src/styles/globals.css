@@ -135,7 +135,9 @@
  * already large shrinks.
  */
 @media (pointer: coarse) {
-  button:not([data-slot="tabs-trigger"]),
+  /* Switches, checkboxes and radios are <button>s too, but a 44px minimum stretches them into
+     blobs. Their own invisible ::after inset gives them a larger tap area instead. */
+  button:not([data-slot="tabs-trigger"]):not([role="switch"]):not([role="checkbox"]):not([role="radio"]),
   [role="button"],
   a[href]:not(.docs-content a),
   select,
