@@ -434,10 +434,12 @@ class TestHostGateway:
         assert r.json()["suggestion"] == {"ip": "192.168.1.254", "requests": 0, "source": "host_gateway"}
         assert r.json()["host_gateway"] == "192.168.1.254"
 
-    async def test_not_suggested_once_listed(self, db_session, traffic, host_gw):
+    async def test_nothing_else_suggested_once_listed(self, db_session, traffic, host_gw):
+        """10.0.0.2 is busy too, but with the host's gateway known it is a real device on
+        another subnet: never offered."""
         host_gw(GATEWAY)
         assert (await lan_gateway.suggest(db_session, []))["source"] == "host_gateway"
-        assert (await lan_gateway.suggest(db_session, [GATEWAY]))["ip"] == "10.0.0.2"
+        assert await lan_gateway.suggest(db_session, [GATEWAY]) is None
 
 
 class TestAutoDetect:

@@ -247,14 +247,16 @@ def host_gateway() -> str | None:
 async def suggest(db: AsyncSession, exclude: list[str], *, now: datetime | None = None) -> dict | None:
     """What to offer as the LAN gateway, as {"ip", "requests", "source"}, or None.
 
-    The host's default gateway first (source "host_gateway"), when it isn't in ``exclude``.
-    Otherwise the private, non-Docker client address with the most requests in the last hour
-    (source "traffic"): a heuristic the admin confirms. ``requests`` is that address's count
-    for the last hour (0 when it sent none, or the count took too long).
+    When the host's default gateway is known, it is the only suggestion (source
+    "host_gateway"), and there is none once it is in ``exclude``: any other busy private
+    address is a real device on another subnet, and offering it would invite switching the
+    WAF off for it. Only when the host's gateway is unknown: the private, non-Docker client
+    address with the most requests in the last hour (source "traffic"), a heuristic the admin
+    confirms. ``requests`` is the last hour's count (0 when none, or the count took too long).
     """
     gateway = host_gateway()
     if gateway and covers(exclude, gateway):
-        gateway = None
+        return None
     now = now or datetime.now(UTC)
     # Its own transaction, so the statement timeout (SET LOCAL) ends with it.
     await db.commit()
