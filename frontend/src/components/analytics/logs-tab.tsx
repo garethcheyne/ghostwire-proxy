@@ -40,9 +40,11 @@ interface TrafficStats {
 interface LogsTabProps {
   formatBytes: (bytes: number) => string
   formatResponseTime: (ms: number | null) => string
+  /** "Show internal traffic" (LAN gateway requests) is on. */
+  includeInternal?: boolean
 }
 
-export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
+export function LogsTab({ formatBytes, formatResponseTime, includeInternal = false }: LogsTabProps) {
   const confirm = useConfirm()
   const queryClient = useQueryClient()
 
@@ -60,7 +62,7 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
 
   const { data: hostsData } = useProxyHosts({ limit: 100 })
   const hosts: ProxyHost[] = hostsData?.items ?? []
-  const { data: stats } = useTrafficStats() as { data: TrafficStats | undefined }
+  const { data: stats } = useTrafficStats(includeInternal) as { data: TrafficStats | undefined }
 
   const {
     data: logsData,
@@ -75,6 +77,7 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
     statusClass: selectedStatus || undefined,
     search: debouncedSearch || undefined,
     range,
+    includeInternal,
   })
   const logs: TrafficLog[] = logsData?.items ?? []
   const totalPages = Math.max(1, Math.ceil((logsData?.total ?? 0) / limit))
@@ -270,7 +273,12 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
                       </span>
                     </td>
                     <td className="px-2 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm font-mono hidden lg:table-cell">
-                      <IpAddress ip={log.client_ip} countryCode={log.country_code} countryName={log.country_name} />
+                      <IpAddress
+                        ip={log.client_ip}
+                        countryCode={log.country_code}
+                        countryName={log.country_name}
+                        isInternal={log.is_internal}
+                      />
                     </td>
                     <td className="px-2 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm text-muted-foreground hidden sm:table-cell">
                       {log.response_time ? formatTime(log.response_time) : '-'}
@@ -336,7 +344,12 @@ export function LogsTab({ formatBytes, formatResponseTime }: LogsTabProps) {
                 <div>
                   <p className="text-xs sm:text-sm text-muted-foreground">Client IP</p>
                   <div className="flex items-center gap-2">
-                    <IpAddress ip={selectedLog.client_ip} countryCode={selectedLog.country_code} countryName={selectedLog.country_name} />
+                    <IpAddress
+                      ip={selectedLog.client_ip}
+                      countryCode={selectedLog.country_code}
+                      countryName={selectedLog.country_name}
+                      isInternal={selectedLog.is_internal}
+                    />
                   </div>
                 </div>
                 <div>

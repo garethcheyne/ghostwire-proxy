@@ -86,9 +86,11 @@ const statusColors: Record<string, string> = {
 
 interface SecurityTabProps {
   period: '24h' | '7d' | '30d' | '90d'
+  /** "Show internal traffic" (LAN gateway requests) is on. */
+  includeInternal?: boolean
 }
 
-export function SecurityTab({ period }: SecurityTabProps) {
+export function SecurityTab({ period, includeInternal = false }: SecurityTabProps) {
   const days = period === '24h' ? 1 : period === '7d' ? 7 : period === '30d' ? 30 : 90
 
   // One query per section, so a slow endpoint (auth errors over 90 days) or a failed one only
@@ -102,7 +104,7 @@ export function SecurityTab({ period }: SecurityTabProps) {
     queryFn: async () =>
       (await api.get<HostThreatData[]>(`/api/waf/threats/by-host?days=${days}`)).data,
   })
-  const authQuery = useAuthErrors(period)
+  const authQuery = useAuthErrors(period, includeInternal)
   const eventsQuery = useWafEvents({ limit: 10 })
 
   const stats = statsQuery.data ?? null
@@ -505,7 +507,7 @@ export function SecurityTab({ period }: SecurityTabProps) {
         </div>
         {showMap && (
           <div className="mt-4">
-            <GeoHeatmap days={days} showThreats />
+            <GeoHeatmap days={days} showThreats includeInternal={includeInternal} />
           </div>
         )}
       </div>

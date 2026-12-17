@@ -35,7 +35,10 @@ import { PageHeader } from '@/components/page-header'
 import { StatCard } from '@/components/stat-card'
 import { Button } from '@/components/ui/button'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
+import { InternalTrafficSwitch } from '@/components/traffic/internal-traffic-switch'
+import { useIncludeInternal } from '@/lib/use-include-internal'
 import { FileBarChart as HeaderIcon } from 'lucide-react'
+import { IpAddress } from '@/components/ip-address'
 
 // Leaflet touches `window` on import, so it cannot be server-rendered.
 const GeoHeatmap = dynamic(() => import('@/components/geo-heatmap'), {
@@ -312,6 +315,9 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
   const { id } = use(params)
 
   const [period, setPeriod] = useState('30d')
+  // LAN gateway traffic is left out unless switched on; kept in the URL so links keep it.
+  const [includeInternal, setIncludeInternal] = useIncludeInternal()
+  const internalParams = includeInternal ? { include_internal: true } : {}
 
   const [emailOpen, setEmailOpen] = useState(false)
   // The map is far down the report and runs its own geo queries and Leaflet: only on request.
@@ -322,8 +328,9 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
 
   // React Query drops responses for a period the user has already moved away from.
   const reportQuery = useQuery({
-    queryKey: ['host-report', id, period],
-    queryFn: async () => (await api.get(`/api/reports/hosts/${id}`, { params: { period } })).data,
+    queryKey: ['host-report', id, period, includeInternal],
+    queryFn: async () =>
+      (await api.get(`/api/reports/hosts/${id}`, { params: { period, ...internalParams } })).data,
     retry: false,
   })
   const report: any = reportQuery.data ?? null
@@ -340,7 +347,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
         .split(',')
         .map((r) => r.trim())
         .filter(Boolean)
-      await api.post(`/api/reports/hosts/${id}/send`, { recipients: list }, { params: { period } })
+      await api.post(`/api/reports/hosts/${id}/send`, { recipients: list }, { params: { period, ...internalParams } })
       setEmailNotice(`Sent to ${list.length} recipient${list.length === 1 ? '' : 's'}.`)
     } catch (e: any) {
       setEmailNotice(e.response?.data?.detail || 'Could not send the report')
@@ -453,6 +460,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
                   </option>
                 ))}
               </select>
+              <InternalTrafficSwitch checked={includeInternal} onCheckedChange={setIncludeInternal} />
               <Button variant="outline" size="lg" onClick={() => setEmailOpen(true)}>
                 <Mail className="h-3.5 w-3.5" />
                 Email
@@ -581,7 +589,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
         <Section title="Where visitors came from" subtitle="Country and city origins for this host">
           {showMap ? (
             <div className="h-[340px] rounded-lg overflow-hidden border border-border mb-4 print:hidden">
-              <GeoHeatmap proxyHostId={id} days={geoDays} showThreats />
+              <GeoHeatmap proxyHostId={id} days={geoDays} showThreats includeInternal={includeInternal} />
             </div>
           ) : (
             <div className="mb-4 print:hidden">
@@ -648,7 +656,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
             headers={['IP', 'Requests', 'Country', 'Data']}
             align={['left', 'right', 'left', 'right']}
             rows={(visitors.top_ips || []).slice(0, 15).map((v: any) => [
-              <span key="i" className="font-mono text-xs">{v.client_ip}</span>,
+              <IpAddress key="i" ip={v.client_ip} />,
               num(v.requests),
               v.country_name || '—',
               bytes(v.bytes_sent),
@@ -687,7 +695,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
               headers={['IP', 'Events', 'Type', 'Blocked']}
               align={['left', 'right', 'left', 'right']}
               rows={(sec.top_attackers || []).slice(0, 15).map((a: any) => [
-                <span key="i" className="font-mono text-xs">{a.client_ip}</span>,
+                <IpAddress key="i" ip={a.client_ip} />,
                 num(a.events),
                 a.category || '—',
                 num(a.blocked),

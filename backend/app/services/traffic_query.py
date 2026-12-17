@@ -34,6 +34,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.traffic_log import UPSTREAM_HOST_SQL, UPSTREAM_SQL
+from app.services import lan_gateway
 
 # Histogram bucket bounds, milliseconds. width_bucket() puts a value below the
 # first bound in slot 0 and one at/above the last in slot len(bounds).
@@ -154,6 +155,9 @@ class TrafficFilters:
     bot: bool | None = None
     min_response_ms: int | None = None
     search: str | None = None  # legacy free text: URI, client IP, user agent
+    # LAN gateway (NAT loopback) traffic is left out unless this is set (enhancement 15):
+    # rollup rows with internal = true, raw rows whose client_ip is a gateway address.
+    include_internal: bool = False
 
     def __post_init__(self) -> None:
         if self.path_mode not in ("contains", "prefix"):
@@ -224,9 +228,21 @@ class _Params(dict):
         return f":{name}"
 
 
+def _internal_filter(f: TrafficFilters, p: _Params, *, rollup: bool) -> list[str]:
+    """Leaves LAN gateway traffic out, unless the filters include it or no gateway is set."""
+    if f.include_internal:
+        return []
+    gateways = lan_gateway.get_list()
+    if not gateways:
+        return []
+    if rollup:
+        return ["internal = false"]
+    return [lan_gateway.sql_not_internal(gateways, p.add)]
+
+
 def _dimension_filters(f: TrafficFilters, p: _Params, *, rollup: bool) -> list[str]:
-    """Predicates on host / backend / status, for either side."""
-    out: list[str] = []
+    """Predicates on host / backend / status (and internal traffic), for either side."""
+    out: list[str] = _internal_filter(f, p, rollup=rollup)
     if f.host_ids:
         out.append(f"proxy_host_id = ANY(CAST({p.add(list(f.host_ids))} AS varchar[]))")
     if f.backends:
@@ -520,7 +536,7 @@ async def method_counts(
     parts = []
     if plan.rollup is not None:
         rs, re_ = plan.rollup
-        where = []
+        where = _internal_filter(f, p, rollup=True)
         if f.host_ids:
             where.append(f"proxy_host_id = ANY(CAST({p.add(list(f.host_ids))} AS varchar[]))")
         if rs is not None:
@@ -666,7 +682,10 @@ async def list_logs(db: AsyncSession, f: TrafficFilters, *, skip: int, limit: in
         "ORDER BY page.timestamp DESC, page.id DESC"
     )
     await _raw_timeout(db)
-    return [dict(r) for r in (await db.execute(text(sql), dict(p))).mappings().all()]
+    rows = [dict(r) for r in (await db.execute(text(sql), dict(p))).mappings().all()]
+    for r in rows:
+        r["is_internal"] = lan_gateway.is_lan_gateway(r.get("client_ip"))
+    return rows
 
 
 # ─── Derived figures ────────────────────────────────────────────────────────

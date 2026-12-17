@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { IpAddress } from '@/components/ip-address'
 import { cn } from '@/lib/utils'
 import {
   useBackendInfo,
@@ -163,9 +164,13 @@ export function EntityView({
         <div className="flex min-w-0 items-center gap-2">
           <Icon className="h-5 w-5 shrink-0 text-brand" />
           <span className="text-sm text-muted-foreground">{kindLabel}</span>
-          <span className="truncate font-mono text-base font-semibold" data-private={drill.kind === 'host' ? 'domain' : undefined}>
-            {title}
-          </span>
+          {drill.kind === 'client' ? (
+            <IpAddress ip={drill.id} className="text-base" />
+          ) : (
+            <span className="truncate font-mono text-base font-semibold" data-private={drill.kind === 'host' ? 'domain' : undefined}>
+              {title}
+            </span>
+          )}
         </div>
       </div>
       {drill.kind === 'backend' && <BackendFacts backend={drill.id} />}

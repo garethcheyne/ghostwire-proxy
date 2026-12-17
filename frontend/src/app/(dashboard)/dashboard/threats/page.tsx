@@ -1,7 +1,7 @@
 'use client'
 
 import { createPortal } from 'react-dom'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useEffectEvent, useMemo } from 'react'
 import { RowSelectionState } from '@tanstack/react-table'
 import { useQueryClient } from '@tanstack/react-query'
 import { usePageData } from '@/lib/use-page-data'
@@ -33,6 +33,7 @@ import { useWafEvents, type WafEvent } from '@/lib/queries/waf'
 import { wafKeys } from '@/lib/queries/keys'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress } from '@/components/ip-address'
+import { THREAT_ACTORS_CHANGED } from '@/components/ip-actions-provider'
 import { HoneypotTabs } from '@/components/threats/honeypot-tabs'
 import { Bug } from 'lucide-react'
 import { PageHeader } from '@/components/page-header'
@@ -203,6 +204,16 @@ export default function ThreatsPage() {
   usePageData(async () => {
     if (!(await fetchData())) throw new Error('threat data failed to load')
   }, [activeTab])
+
+  // A block, ban or unblock from an IP hover card changes the actor list and the stats.
+  const reloadAfterIpAction = useEffectEvent(() => {
+    void fetchData()
+  })
+  useEffect(() => {
+    const onChange = () => reloadAfterIpAction()
+    window.addEventListener(THREAT_ACTORS_CHANGED, onChange)
+    return () => window.removeEventListener(THREAT_ACTORS_CHANGED, onChange)
+  }, [])
 
   // ── Actions ──────────────────────────────────────────────────
 

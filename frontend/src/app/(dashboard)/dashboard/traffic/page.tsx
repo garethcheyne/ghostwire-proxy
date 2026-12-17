@@ -15,6 +15,7 @@ import { trafficKeys } from '@/lib/queries/keys'
 import { useProxyHosts } from '@/lib/queries/proxy-hosts'
 import { filtersToParams, parseFilters, type TrafficFilters } from '@/lib/queries/traffic'
 import { TrafficFiltersBar } from '@/components/traffic/traffic-filters'
+import { InternalTrafficSwitch } from '@/components/traffic/internal-traffic-switch'
 import {
   BackendsView,
   EntityView,
@@ -128,15 +129,21 @@ function TrafficPageContent() {
         }
       />
 
-      <Tabs value={drill ? '' : tab} onValueChange={(v) => go({ tab: v as Tab, drill: null }, true)}>
-        <TabsList>
-          {TABS.map((t) => (
-            <TabsTrigger key={t.value} value={t.value}>
-              {t.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs value={drill ? '' : tab} onValueChange={(v) => go({ tab: v as Tab, drill: null }, true)}>
+          <TabsList>
+            {TABS.map((t) => (
+              <TabsTrigger key={t.value} value={t.value}>
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <InternalTrafficSwitch
+          checked={Boolean(filters.internal)}
+          onCheckedChange={(on) => patchFilters({ internal: on || undefined })}
+        />
+      </div>
 
       <TrafficFiltersBar
         filters={filters}

@@ -78,3 +78,41 @@ export function useWafEvents(params: WafEventFilters = {}, options: { enabled?: 
     placeholderData: keepPreviousData,
   })
 }
+
+/** GET /api/waf/actors/{ip}/status. */
+export type ActorStatus = 'monitored' | 'warned' | 'temp_blocked' | 'perm_blocked' | 'firewall_banned'
+
+export interface IpBlockStatus {
+  ip: string
+  /** False when the IP has no threat-actor row yet (then it reports as monitored, score 0). */
+  known: boolean
+  current_status: ActorStatus
+  /** UTC ISO time a temporary block ends; null otherwise. */
+  temp_block_until: string | null
+  threat_score: number
+  is_private: boolean
+  is_lan_gateway: boolean
+  is_trusted: boolean
+  can_block: boolean
+  can_firewall_ban: boolean
+  /** One sentence saying why, when can_block is false. */
+  reason_cannot_block: string | null
+}
+
+/** Statuses the card offers Unblock for. */
+export const BLOCKED_STATUSES: ActorStatus[] = ['temp_blocked', 'perm_blocked', 'firewall_banned']
+
+/**
+ * An IP's block status, shared by every hover card for that address. Asked for only while a card
+ * is open (`enabled`), like the enrichment beside it.
+ */
+export function useIpBlockStatus(ip: string, enabled: boolean) {
+  return useQuery({
+    queryKey: wafKeys.actorStatus(ip),
+    queryFn: async () =>
+      (await api.get<IpBlockStatus>(`/api/waf/actors/${encodeURIComponent(ip)}/status`)).data,
+    enabled: enabled && Boolean(ip),
+    staleTime: 30_000,
+    retry: false,
+  })
+}

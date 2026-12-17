@@ -231,10 +231,13 @@ export default function GeoHeatmap({
   proxyHostId,
   days = 30,
   showThreats = false,
+  includeInternal = false,
 }: {
   proxyHostId?: string
   days?: number
   showThreats?: boolean
+  /** Count LAN gateway (NAT loopback) requests too; left out by default. */
+  includeInternal?: boolean
 }) {
   const [layerCountry, setLayerCountry] = useState(true)
   const [layerCity, setLayerCity] = useState(true)
@@ -244,13 +247,14 @@ export default function GeoHeatmap({
   // the user leaves the tab, so without a cache every return to the tab ran them again.
   const params = new URLSearchParams({ days: String(days) })
   if (proxyHostId) params.set('proxy_host_id', proxyHostId)
+  if (includeInternal) params.set('include_internal', 'true')
   const countryQuery = useQuery({
-    queryKey: ['geo', 'countries', days, proxyHostId ?? null],
+    queryKey: ['geo', 'countries', days, proxyHostId ?? null, includeInternal],
     queryFn: async () => (await api.get<GeoData[]>(`/api/traffic/geo/heatmap?${params}`)).data,
     staleTime: GEO_STALE_MS,
   })
   const cityQuery = useQuery({
-    queryKey: ['geo', 'cities', days, proxyHostId ?? null],
+    queryKey: ['geo', 'cities', days, proxyHostId ?? null, includeInternal],
     queryFn: async () => (await api.get<CityGeoData[]>(`/api/traffic/geo/city-heatmap?${params}`)).data,
     staleTime: GEO_STALE_MS,
   })

@@ -1,7 +1,7 @@
 # 16 — IP hover card everywhere, with block / firewall-ban actions
 
 **Severity:** Medium
-**Status:** Not started (asked for 2026-12-17)
+**Status:** Done (2026-12-17)
 **Answers:** "anywhere there is an IP address this hover card should exist, and I should be able to ban
 from it: WAF ban or firewall ban"
 
@@ -73,3 +73,22 @@ Line numbers are from before the enhancement 14 frontend changes, so re-grep for
 - Auto-ban for AI agents already exists (Settings › AI-agent detection › Auto-ban: score,
   observation window, action, allowlist; off by default). General WAF auto-response uses
   `ThreatThreshold` (Rules › thresholds), and none are configured in production.
+
+## What shipped (2026-12-17)
+
+- **Card:** a status line, a Block menu (24 hours, 7 days, permanently), Firewall ban for public
+  IPs, and Unblock, which also removes the IP from the firewalls it was pushed to.
+  - Every action asks for confirmation and warns before blocking a private address.
+  - Admins only.
+  - Gateway and trusted IPs can't be blocked: the card shows why instead.
+- **Backend:**
+  - `GET /api/waf/actors/{ip}/status`;
+  - `POST /actors/{ip}/block` takes an optional `{"minutes": N}`, validates the IP and refuses
+    gateway and trusted IPs with a 422.
+- **Coverage:** most of the listed places already used `IpAddress`. Converted now: the host
+  report's top visitors and attackers, Known IPs, the agent-detection honeytokens, the API keys'
+  last-used IP, and the traffic client drill-down.
+- **Left as plain text, on purpose:**
+  - the traffic top-client lists (each row is already a button);
+  - headings that name the IP of the view you're on;
+  - settings values (trusted IP chips, access lists) and form inputs.

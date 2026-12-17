@@ -28,14 +28,14 @@ export function useCertificates(params: ListParams = {}) {
   })
 }
 
-export function useTrafficStats() {
+export function useTrafficStats(includeInternal = false) {
   return useQuery({
-    queryKey: trafficKeys.stats(),
+    queryKey: trafficKeys.stats(null, includeInternal),
     queryFn: async () => {
       // No screen shows top_ips, and they're the one part the API can't take from
       // its hourly summaries (a raw scan of 30 days), so skip them.
       const response = await api.get<TrafficStats>('/api/traffic/stats', {
-        params: { include_top_ips: false },
+        params: { include_top_ips: false, ...(includeInternal ? { include_internal: true } : {}) },
       })
       return response.data
     },
@@ -94,12 +94,12 @@ export interface AuthErrors {
   }>
 }
 
-export function useAuthErrors(period: string = '24h') {
+export function useAuthErrors(period: string = '24h', includeInternal = false) {
   return useQuery({
-    queryKey: analyticsKeys.authErrors(period),
+    queryKey: analyticsKeys.authErrors(period, includeInternal),
     queryFn: async () => {
       const response = await api.get<AuthErrors>(
-        `/api/analytics/auth-errors?period=${encodeURIComponent(period)}`
+        `/api/analytics/auth-errors?period=${encodeURIComponent(period)}${includeInternal ? '&include_internal=true' : ''}`
       )
       return response.data
     },

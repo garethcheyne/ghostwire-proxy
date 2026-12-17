@@ -105,17 +105,22 @@ async def fresh_cache():
 def _reset_in_memory_state():
     """Module-level caches that would otherwise carry one test's rows into the next:
     the domain -> host id and host -> upstream servers maps (each test's hosts get new
-    ids) and the agent-detection
-    settings (a test that switches auto-ban on must not ban IPs in later tests)."""
-    from app.services import agent_detection_service, host_lookup, upstream_lookup
+    ids), the agent-detection
+    settings (a test that switches auto-ban on must not ban IPs in later tests) and the LAN
+    gateway list (and any re-roll task it started)."""
+    from app.services import agent_detection_service, host_lookup, lan_gateway, traffic_rollup_service, upstream_lookup
 
     host_lookup.invalidate()
     upstream_lookup.invalidate()
     agent_detection_service._set_current(dict(agent_detection_service.DEFAULTS))
+    lan_gateway._set_current([])
+    traffic_rollup_service._reroll_task = None
     yield
     host_lookup.invalidate()
     upstream_lookup.invalidate()
     agent_detection_service._set_current(dict(agent_detection_service.DEFAULTS))
+    lan_gateway._set_current([])
+    traffic_rollup_service._reroll_task = None
 
 
 @pytest.fixture(autouse=True)

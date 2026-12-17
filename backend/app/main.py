@@ -256,6 +256,30 @@ async def lifespan(app: FastAPI):
 
     agent_detection_settings_task = asyncio.create_task(agent_detection_settings_refresh_loop())
 
+    # LAN gateway addresses (enhancement 15): held in memory for the traffic queries, reloaded
+    # after every save and once a minute. Each pass also starts the background re-roll of the
+    # traffic rollups when they were computed with a different list (after migration 0026, a
+    # save, or a restart part-way through a re-roll).
+    from app.services import lan_gateway
+    from app.services.traffic_rollup_service import ensure_reroll
+
+    await lan_gateway.refresh()
+
+    async def lan_gateway_refresh_loop():
+        while True:
+            try:
+                heartbeat(job="lan-gateway-refresh")
+                await lan_gateway.refresh()
+                await ensure_reroll()
+                await asyncio.sleep(lan_gateway.REFRESH_SECONDS)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:  # keep the loop alive; the next pass retries
+                logger.warning("LAN gateway refresh failed: %s", e)
+                await asyncio.sleep(lan_gateway.REFRESH_SECONDS)
+
+    lan_gateway_task = asyncio.create_task(lan_gateway_refresh_loop())
+
     # Start background metrics collection task
     from app.services.system_service import system_monitor_service
 
@@ -1076,6 +1100,10 @@ async def lifespan(app: FastAPI):
     # Cancel background tasks
     analytics_settings_task.cancel()
     agent_detection_settings_task.cancel()
+    lan_gateway_task.cancel()
+    from app.services.traffic_rollup_service import cancel_reroll
+
+    cancel_reroll()
     metrics_task.cancel()
     backup_task.cancel()
     geoip_task.cancel()
@@ -1098,6 +1126,7 @@ async def lifespan(app: FastAPI):
         traffic_rollup_task,
         analytics_settings_task,
         agent_detection_settings_task,
+        lan_gateway_task,
     ):
         with suppress(asyncio.CancelledError):
             await _task

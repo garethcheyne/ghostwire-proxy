@@ -415,11 +415,11 @@ function HoneytokensTable() {
             <tr key={t.id} className="border-b border-border/60">
               <td className="px-4 py-3 font-mono text-xs">{t.token.slice(0, 10)}…{t.token.slice(-4)}</td>
               <td className="px-4 py-3">{t.kind ?? '—'}</td>
-              <td className="px-4 py-3">{t.served_to_ip ?? '—'}</td>
+              <td className="px-4 py-3">{t.served_to_ip ? <IpAddress ip={t.served_to_ip} /> : '—'}</td>
               <td className="px-4 py-3">
                 {t.used ? (
-                  <span className="text-xs text-red-600 dark:text-red-400">
-                    yes — from {t.used_from_ip ?? 'unknown'}
+                  <span className="inline-flex items-center gap-1 text-xs text-red-600 dark:text-red-400">
+                    yes — from {t.used_from_ip ? <IpAddress ip={t.used_from_ip} /> : 'unknown'}
                   </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">no</span>

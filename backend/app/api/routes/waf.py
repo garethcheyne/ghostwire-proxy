@@ -1,10 +1,12 @@
 """WAF rules and threat management API routes."""
 
+import ipaddress
 import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -465,6 +467,72 @@ async def list_threat_actors(
     return result.scalars().all()
 
 
+def _valid_ip(ip: str) -> str:
+    """The address in its canonical form, or 422."""
+    try:
+        return str(ipaddress.ip_address(ip.strip()))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{ip!r} isn't an IP address"
+        ) from None
+
+
+async def _why_not_blockable(db: AsyncSession, ip: str) -> tuple[bool, bool, str | None]:
+    """(is LAN gateway, is trusted, reason it can't be blocked or None)."""
+    from app.services import lan_gateway
+    from app.services.abuseipdb_report_service import _get_trusted_networks, _is_trusted
+
+    gateway = lan_gateway.covers(await lan_gateway.load(db), ip)
+    trusted = _is_trusted(ip, await _get_trusted_networks(db))
+    if gateway:
+        return (
+            gateway,
+            trusted,
+            f"{ip} is the LAN gateway: blocking it would cut off every LAN device that uses a public hostname.",
+        )
+    if trusted:
+        return gateway, trusted, f"{ip} is a trusted IP; take it off the trusted list first."
+    return gateway, trusted, None
+
+
+@router.get("/actors/{ip}/status")
+async def get_threat_actor_status(
+    ip: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the IP card needs: the IP's block status and which actions apply to it."""
+    from app.services.firewall_service import is_bannable
+
+    ip = _valid_ip(ip)
+    actor = (await db.execute(select(ThreatActor).where(ThreatActor.ip_address == ip))).scalar_one_or_none()
+    gateway, trusted, reason = await _why_not_blockable(db, ip)
+    current, until, score = "monitored", None, 0
+    if actor is not None:
+        current, until, score = actor.current_status or "monitored", actor.temp_block_until, actor.threat_score or 0
+        if current == "temp_blocked" and until is not None:
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+            if until <= datetime.now(UTC):
+                # An expired temporary block no longer blocks anything.
+                current, until = "monitored", None
+        if current != "temp_blocked":
+            until = None
+    return {
+        "ip": ip,
+        "known": actor is not None,
+        "current_status": current,
+        "temp_block_until": until.isoformat().replace("+00:00", "Z") if until else None,
+        "threat_score": score,
+        "is_private": not ipaddress.ip_address(ip).is_global,
+        "is_lan_gateway": gateway,
+        "is_trusted": trusted,
+        "can_block": reason is None,
+        "can_firewall_ban": reason is None and is_bannable(ip),
+        "reason_cannot_block": reason,
+    }
+
+
 @router.get("/actors/{ip}", response_model=ThreatActorResponse)
 async def get_threat_actor(
     ip: str,
@@ -746,30 +814,44 @@ async def bulk_delete_actors(
     return {"status": "ok", "total_ips": len(ips), "deleted": deleted}
 
 
+class BlockRequest(BaseModel):
+    # Absent: a permanent block. Up to a year.
+    minutes: int | None = Field(None, ge=1, le=525_600)
+
+
 @router.post("/actors/{ip}/block")
 async def block_threat_actor(
     ip: str,
     request: Request,
+    data: BlockRequest | None = Body(None),
     current_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Block an IP on every host: permanently, or for ``minutes``. LAN gateway and trusted
+    IPs are refused (blocking the gateway cuts off the whole LAN)."""
+    ip = _valid_ip(ip)
+    _, _, reason = await _why_not_blockable(db, ip)
+    if reason:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=reason)
+    minutes = data.minutes if data else None
+
     result = await db.execute(select(ThreatActor).where(ThreatActor.ip_address == ip))
     actor = result.scalar_one_or_none()
 
     now = datetime.now(UTC)
     if not actor:
-        actor = ThreatActor(
-            ip_address=ip,
-            current_status="perm_blocked",
-            perm_blocked_at=now,
-            first_seen=now,
-            last_seen=now,
-        )
+        actor = ThreatActor(ip_address=ip, first_seen=now, last_seen=now)
         db.add(actor)
+    else:
+        actor.updated_at = now
+    if minutes:
+        # The same fields threat_service.apply_response sets for a temp_block.
+        actor.current_status = "temp_blocked"
+        actor.temp_block_until = now + timedelta(minutes=minutes)
     else:
         actor.current_status = "perm_blocked"
         actor.perm_blocked_at = now
-        actor.updated_at = now
+        actor.temp_block_until = None
 
     db.add(
         AuditLog(
@@ -778,7 +860,7 @@ async def block_threat_actor(
             action="threat_actor_blocked",
             ip_address=get_client_ip(request),
             user_agent=request.headers.get("user-agent"),
-            details=f"Manually blocked IP: {ip}",
+            details=f"Manually blocked IP: {ip}" + (f" for {minutes} minutes" if minutes else " permanently"),
         )
     )
     await db.commit()

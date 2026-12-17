@@ -25,6 +25,7 @@ import { LoadError } from '@/components/load-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tag as HeaderIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { IpAddress } from '@/components/ip-address'
 
 const CATEGORIES = ['office', 'staff', 'vendor', 'monitoring', 'cdn', 'scanner', 'other']
 
@@ -219,7 +220,9 @@ export default function KnownIpsPage() {
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-sm" data-private="ip">{k.ip_address}</td>
+                    <td className="px-4 py-3">
+                      <IpAddress ip={k.ip_address} />
+                    </td>
                     <td className="px-4 py-3">
                       {k.group_name && (
                         <Button

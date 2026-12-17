@@ -38,6 +38,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.analytics import AnalyticsDaily, AnalyticsGeo
 from app.models.proxy_host import ProxyHost
 from app.models.waf import ThreatEvent
+from app.services import lan_gateway
 from app.services import traffic_query as tq
 from app.services.client_classifier import classify_bot, parse_browser, parse_device_type, parse_os
 
@@ -151,8 +152,10 @@ async def build_host_report(
     db: AsyncSession,
     host: ProxyHost,
     period: str = "30d",
+    include_internal: bool = False,
 ) -> dict:
-    """Assemble the full report for one host."""
+    """Assemble the full report for one host. LAN gateway (NAT loopback) traffic is left
+    out unless ``include_internal``."""
     now = datetime.now(UTC)
     delta = PERIODS.get(period, PERIODS["30d"])
     start = now - delta
@@ -162,22 +165,23 @@ async def build_host_report(
     # Distinct visitors / users can't come from the rollup. One raw pass answers
     # them for the overview, the previous period and every time-series bucket;
     # both sections wait on the same task.
-    distinct_task = asyncio.ensure_future(_distinct_pass(host.id, start, prev_start, unit))
+    inc = include_internal
+    distinct_task = asyncio.ensure_future(_distinct_pass(host.id, start, prev_start, unit, inc))
 
     # Each block opens its own session so they can genuinely run concurrently —
     # a single AsyncSession serialises its queries. Raw blocks queue for a slot.
     results = await asyncio.gather(
-        _overview(host.id, start, prev_start, distinct_task),
-        _timeseries(host.id, start, unit, distinct_task),
-        _top_paths(host.id, start),
-        _status_and_methods(host.id, start),
-        _client_breakdown(host.id, start),
-        _geography(host.id, start),
-        _referrers(host.id, start),
-        _visitors(host.id, start),
+        _overview(host.id, start, prev_start, distinct_task, inc),
+        _timeseries(host.id, start, unit, distinct_task, inc),
+        _top_paths(host.id, start, inc),
+        _status_and_methods(host.id, start, inc),
+        _client_breakdown(host.id, start, inc),
+        _geography(host.id, start, inc),
+        _referrers(host.id, start, inc),
+        _visitors(host.id, start, inc),
         _security(host.id, start, prev_start),
         _lifetime(host.id),
-        _nodes(host.id, start),
+        _nodes(host.id, start, inc),
         return_exceptions=True,
     )
     # Retrieve the shared task's outcome even if both waiting sections failed first.
@@ -215,6 +219,7 @@ async def build_host_report(
     }
     report["meta"] = {
         "period": period,
+        "include_internal": include_internal,
         "period_start": start.isoformat(),
         "period_end": now.isoformat(),
         "generated_at": now.isoformat(),
@@ -225,14 +230,14 @@ async def build_host_report(
     return report
 
 
-async def _nodes(host_id: str, start: datetime) -> dict:
+async def _nodes(host_id: str, start: datetime, inc: bool = False) -> dict:
     """Which upstream node served the traffic (load-balanced hosts): share,
     errors, latency and failovers per node."""
     from app.services import traffic_nodes
 
     # Mostly rollup, but the failover pairs read raw rows: take a slot.
     async with _slots(), AsyncSessionLocal() as s:
-        f = tq.TrafficFilters(start=start, host_ids=[host_id])
+        f = tq.TrafficFilters(start=start, host_ids=[host_id], include_internal=inc)
         return await traffic_nodes.node_summary(s, f, now=datetime.now(UTC))
 
 
@@ -245,22 +250,19 @@ FROM (
     SELECT timestamp >= :start AS cur, date_trunc('{unit}', timestamp, 'UTC') AS b,
            client_ip, auth_user, response_time, is_streaming
     FROM traffic_logs
-    WHERE proxy_host_id = :host AND timestamp >= :prev_start
+    WHERE proxy_host_id = :host AND timestamp >= :prev_start{internal}
 ) r
 GROUP BY GROUPING SETS ((cur), (cur, b))
-"""  # {unit} is 'hour' or 'day' (_bucket_unit); values are bound parameters
+"""  # {unit} is 'hour' or 'day' (_bucket_unit), {internal} lan_gateway.raw_filter; values are bound parameters
 
 
-async def _distinct_pass(host_id: str, start: datetime, prev_start: datetime, unit: str) -> dict:
+async def _distinct_pass(host_id: str, start: datetime, prev_start: datetime, unit: str, inc: bool = False) -> dict:
     """Distinct client IPs / users for the period, the previous period and each bucket."""
     assert unit in ("hour", "day")
+    params = {"host": host_id, "start": start, "prev_start": prev_start}
+    internal = lan_gateway.raw_filter(params, inc)
     async with _raw_session() as s:
-        rows = (
-            await s.execute(
-                text(_DISTINCT_SQL.format(unit=unit)),
-                {"host": host_id, "start": start, "prev_start": prev_start},
-            )
-        ).mappings()
+        rows = (await s.execute(text(_DISTINCT_SQL.format(unit=unit, internal=internal)), params)).mappings()
         out: dict = {"current": None, "previous": None, "buckets": {}}
         for r in rows:
             if r["is_total"]:
@@ -270,19 +272,23 @@ async def _distinct_pass(host_id: str, start: datetime, prev_start: datetime, un
     return out
 
 
-async def _rollup(host_id: str, start: datetime, end: datetime | None = None, dims=(), **kw) -> list[dict]:
+async def _rollup(
+    host_id: str, start: datetime, end: datetime | None = None, dims=(), *, inc: bool = False, **kw
+) -> list[dict]:
     async with AsyncSessionLocal() as s:
-        f = tq.TrafficFilters(start=start, end=end, host_ids=[host_id])
+        f = tq.TrafficFilters(start=start, end=end, host_ids=[host_id], include_internal=inc)
         return await tq.aggregate(s, f, dims, **kw)
 
 
-async def _overview(host_id: str, start: datetime, prev_start: datetime, distinct_task: asyncio.Future) -> dict:
+async def _overview(
+    host_id: str, start: datetime, prev_start: datetime, distinct_task: asyncio.Future, inc: bool = False
+) -> dict:
     """Headline numbers, and how they moved against the preceding period."""
     async with AsyncSessionLocal() as s:
         watermark = await tq.rolled_until(s)
-        f = tq.TrafficFilters(start=start, host_ids=[host_id])
+        f = tq.TrafficFilters(start=start, host_ids=[host_id], include_internal=inc)
         rows = await tq.aggregate(s, f, ["status_class"], watermark=watermark)
-        fp = tq.TrafficFilters(start=prev_start, end=start, host_ids=[host_id])
+        fp = tq.TrafficFilters(start=prev_start, end=start, host_ids=[host_id], include_internal=inc)
         prev_rows = await tq.aggregate(s, fp, (), watermark=watermark)
 
     m = tq.merge(rows)
@@ -341,10 +347,12 @@ async def _overview(host_id: str, start: datetime, prev_start: datetime, distinc
     return out
 
 
-async def _timeseries(host_id: str, start: datetime, unit: str, distinct_task: asyncio.Future) -> dict:
+async def _timeseries(
+    host_id: str, start: datetime, unit: str, distinct_task: asyncio.Future, inc: bool = False
+) -> dict:
     """Requests over time. Hourly for a day, daily beyond that."""
     stride = timedelta(hours=1) if unit == "hour" else timedelta(days=1)
-    rows = await _rollup(host_id, start, dims=["status_class"], stride=stride, order="bucket")
+    rows = await _rollup(host_id, start, dims=["status_class"], stride=stride, order="bucket", inc=inc)
 
     by_bucket: dict[datetime, list[dict]] = {}
     for r in rows:
@@ -397,7 +405,7 @@ WITH per AS (
                FILTER (WHERE response_time IS NOT NULL AND is_streaming IS NOT TRUE) AS p95,
            avg(response_time) FILTER (WHERE is_streaming IS NOT TRUE) AS timed_avg
     FROM traffic_logs
-    WHERE proxy_host_id = :host AND timestamp >= :start
+    WHERE proxy_host_id = :host AND timestamp >= :start{internal}
     GROUP BY 1
 ), ranked AS (
     SELECT per.*,
@@ -408,15 +416,17 @@ WITH per AS (
 )
 SELECT * FROM ranked
 WHERE r_popular <= :n OR (timed >= 10 AND r_slow <= :n) OR (errors > 0 AND r_error <= :n)
-"""
+"""  # {internal} is lan_gateway.raw_filter; values are bound parameters
 
 
-async def _top_paths(host_id: str, start: datetime) -> dict:
+async def _top_paths(host_id: str, start: datetime, inc: bool = False) -> dict:
     """Which URLs this site actually serves, and which of them hurt."""
+    params = {"host": host_id, "start": start, "n": TOP_N}
+    sql = _PATHS_SQL.format(internal=lan_gateway.raw_filter(params, inc))
 
     async def run() -> dict:
         async with _raw_session() as s:
-            rows = (await s.execute(text(_PATHS_SQL), {"host": host_id, "start": start, "n": TOP_N})).mappings().all()
+            rows = (await s.execute(text(sql), params)).mappings().all()
         popular = sorted((r for r in rows if r["r_popular"] <= TOP_N), key=lambda r: r["r_popular"])
         slowest = sorted((r for r in rows if r["timed"] >= 10 and r["r_slow"] <= TOP_N), key=lambda r: r["r_slow"])
         erroring = sorted((r for r in rows if r["errors"] > 0 and r["r_error"] <= TOP_N), key=lambda r: r["r_error"])
@@ -450,10 +460,10 @@ async def _top_paths(host_id: str, start: datetime) -> dict:
     return await _degradable("paths", run, lambda: {"top_paths": [], "slowest_paths": [], "error_paths": []})
 
 
-async def _status_and_methods(host_id: str, start: datetime) -> dict:
+async def _status_and_methods(host_id: str, start: datetime, inc: bool = False) -> dict:
     async with AsyncSessionLocal() as s:
         watermark = await tq.rolled_until(s)
-        f = tq.TrafficFilters(start=start, host_ids=[host_id])
+        f = tq.TrafficFilters(start=start, host_ids=[host_id], include_internal=inc)
         status_rows = await tq.aggregate(s, f, ["status"], watermark=watermark)
         methods = await tq.method_counts(s, f, watermark=watermark, limit=100)
 
@@ -527,25 +537,27 @@ def _parse_clients(rows: list[tuple[str | None, bool | None]]) -> dict:
     }
 
 
-async def _client_breakdown(host_id: str, start: datetime) -> dict:
+async def _client_breakdown(host_id: str, start: datetime, inc: bool = False) -> dict:
     """Browser, OS, device and bot mix.
 
     User-Agent strings can't be grouped in SQL, so this samples the most recent
     rows and reports how many it looked at.
     """
-    totals = await _rollup(host_id, start)
+    totals = await _rollup(host_id, start, inc=inc)
     total = totals[0]["requests"] if totals else 0
+    params = {"host": host_id, "start": start, "n": SAMPLE_LIMIT}
+    internal = lan_gateway.raw_filter(params, inc)
 
     async def run() -> dict:
         async with _raw_session() as s:
             rows = (
                 await s.execute(
                     text(
-                        "SELECT user_agent, is_bot FROM traffic_logs "
-                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "SELECT user_agent, is_bot FROM traffic_logs "  # noqa: S608  {internal} is lan_gateway.raw_filter; values are bound
+                        f"WHERE proxy_host_id = :host AND timestamp >= :start{internal} "
                         "ORDER BY timestamp DESC LIMIT :n"
                     ),
-                    {"host": host_id, "start": start, "n": SAMPLE_LIMIT},
+                    params,
                 )
             ).all()
         parsed = await asyncio.to_thread(_parse_clients, [(r[0], r[1]) for r in rows])
@@ -561,19 +573,22 @@ async def _client_breakdown(host_id: str, start: datetime) -> dict:
     return await _degradable("clients", run, empty)
 
 
-async def _geography(host_id: str, start: datetime) -> dict:
+async def _geography(host_id: str, start: datetime, inc: bool = False) -> dict:
+    params = {"host": host_id, "start": start}
+    internal = lan_gateway.raw_filter(params, inc)
+
     async def run() -> dict:
         async with _raw_session() as s:
             # One pass: located countries and the unlocated (NULL) group together.
             rows = (
                 await s.execute(
                     text(
-                        "SELECT country_code, max(country_name), count(*), count(DISTINCT client_ip), "
+                        "SELECT country_code, max(country_name), count(*), count(DISTINCT client_ip), "  # noqa: S608  {internal} is lan_gateway.raw_filter; values are bound
                         "coalesce(sum(bytes_sent), 0) FROM traffic_logs "
-                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        f"WHERE proxy_host_id = :host AND timestamp >= :start{internal} "
                         "GROUP BY country_code ORDER BY count(*) DESC"
                     ),
-                    {"host": host_id, "start": start},
+                    params,
                 )
             ).all()
         located = [r for r in rows if r[0] is not None]
@@ -598,8 +613,10 @@ async def _geography(host_id: str, start: datetime) -> dict:
     return await _degradable("geography", run, lambda: {"countries": [], "unlocated_requests": 0})
 
 
-async def _referrers(host_id: str, start: datetime) -> dict:
+async def _referrers(host_id: str, start: datetime, inc: bool = False) -> dict:
     """Where visitors arrived from. Direct traffic sends no Referer at all."""
+    params = {"host": host_id, "start": start, "lim": TOP_N + 1}
+    internal = lan_gateway.raw_filter(params, inc)
 
     async def run() -> dict:
         async with _raw_session() as s:
@@ -607,11 +624,11 @@ async def _referrers(host_id: str, start: datetime) -> dict:
             rows = (
                 await s.execute(
                     text(
-                        "SELECT NULLIF(referer, '') AS ref, count(*) AS n FROM traffic_logs "
-                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        "SELECT NULLIF(referer, '') AS ref, count(*) AS n FROM traffic_logs "  # noqa: S608  {internal} is lan_gateway.raw_filter; values are bound
+                        f"WHERE proxy_host_id = :host AND timestamp >= :start{internal} "
                         "GROUP BY 1 ORDER BY (NULLIF(referer, '') IS NULL) DESC, n DESC LIMIT :lim"
                     ),
-                    {"host": host_id, "start": start, "lim": TOP_N + 1},
+                    params,
                 )
             ).all()
         direct = sum(_i(r[1]) for r in rows if r[0] is None)
@@ -636,17 +653,18 @@ async def _referrers(host_id: str, start: datetime) -> dict:
     return await _degradable("referrers", run, lambda: {"referrers": [], "referring_domains": [], "direct_requests": 0})
 
 
-async def _visitors(host_id: str, start: datetime) -> dict:
+async def _visitors(host_id: str, start: datetime, inc: bool = False) -> dict:
     params = {"host": host_id, "start": start, "n": TOP_N}
+    internal = lan_gateway.raw_filter(params, inc)
 
     async def run() -> dict:
         async with _raw_session() as s:
             top_ips = (
                 await s.execute(
                     text(
-                        "SELECT client_ip, count(*), max(country_name), coalesce(sum(bytes_sent), 0), "
+                        "SELECT client_ip, count(*), max(country_name), coalesce(sum(bytes_sent), 0), "  # noqa: S608  {internal} is lan_gateway.raw_filter; values are bound
                         "max(timestamp), count(*) FILTER (WHERE is_bot IS TRUE) FROM traffic_logs "
-                        "WHERE proxy_host_id = :host AND timestamp >= :start "
+                        f"WHERE proxy_host_id = :host AND timestamp >= :start{internal} "
                         "GROUP BY client_ip ORDER BY count(*) DESC LIMIT :n"
                     ),
                     params,
@@ -655,8 +673,8 @@ async def _visitors(host_id: str, start: datetime) -> dict:
             users = (
                 await s.execute(
                     text(
-                        "SELECT auth_user, count(*), count(DISTINCT client_ip), max(timestamp) FROM traffic_logs "
-                        "WHERE proxy_host_id = :host AND timestamp >= :start AND auth_user IS NOT NULL "
+                        "SELECT auth_user, count(*), count(DISTINCT client_ip), max(timestamp) FROM traffic_logs "  # noqa: S608  {internal} is lan_gateway.raw_filter; values are bound
+                        f"WHERE proxy_host_id = :host AND timestamp >= :start{internal} AND auth_user IS NOT NULL "
                         "GROUP BY auth_user ORDER BY count(*) DESC LIMIT :n"
                     ),
                     params,

@@ -82,6 +82,12 @@ export function RequestsTable({
                     </span>
                   </TableCell>
                   <TableCell className="max-w-[320px] truncate font-mono text-xs" title={log.request_uri}>
+                    {/* The client column (which labels it) is hidden on narrow screens. */}
+                    {log.is_internal && (
+                      <Badge variant="secondary" className="mr-1.5 font-sans font-normal lg:hidden">
+                        LAN (via gateway)
+                      </Badge>
+                    )}
                     {log.request_uri}
                   </TableCell>
                   <TableCell>
@@ -91,7 +97,12 @@ export function RequestsTable({
                   </TableCell>
                   <TableCell className="hidden font-mono text-xs lg:table-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center gap-1.5">
-                      <IpAddress ip={log.client_ip} countryCode={log.country_code} countryName={log.country_name} />
+                      <IpAddress
+                        ip={log.client_ip}
+                        countryCode={log.country_code}
+                        countryName={log.country_name}
+                        isInternal={log.is_internal}
+                      />
                       {onClient && (
                         <Button
                           variant="ghost"
@@ -258,7 +269,12 @@ export function RequestDetailSheet({ id, onClose }: { id?: string; onClose: () =
               <h4 className="mb-2 text-sm font-medium">Client</h4>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="IP" mono>
-                  <IpAddress ip={data.client_ip} countryCode={data.country_code} countryName={data.country_name} />
+                  <IpAddress
+                    ip={data.client_ip}
+                    countryCode={data.country_code}
+                    countryName={data.country_name}
+                    isInternal={data.is_internal}
+                  />
                 </Field>
                 <Field label="Location">
                   {[data.city, data.client.region, data.country_name].filter(Boolean).join(', ') || '–'}

@@ -37,8 +37,8 @@ export const accessListKeys = {
 
 export const trafficKeys = {
   all: ['traffic'] as const,
-  stats: (proxyHostId?: string | null) =>
-    [...trafficKeys.all, 'stats', proxyHostId ?? null] as const,
+  stats: (proxyHostId?: string | null, includeInternal = false) =>
+    [...trafficKeys.all, 'stats', proxyHostId ?? null, includeInternal] as const,
   logs: (params: Record<string, unknown> = {}) =>
     [...trafficKeys.all, 'logs', params] as const,
   overview: (filters: string) => [...trafficKeys.all, 'overview', filters] as const,
@@ -57,17 +57,27 @@ export const wafKeys = {
   rules: () => [...wafKeys.all, 'rules'] as const,
   events: (params: Record<string, unknown> = {}) =>
     [...wafKeys.all, 'events', params] as const,
+  /** GET /api/waf/actors/{ip}/status: shared by every IP hover card for that address. */
+  actorStatus: (ip: string) => [...wafKeys.all, 'actor-status', ip] as const,
 }
 
 export const analyticsKeys = {
   all: ['analytics'] as const,
-  authErrors: (period: string) => [...analyticsKeys.all, 'auth-errors', period] as const,
-  dashboard: (period: string, hostId: string) =>
-    [...analyticsKeys.all, 'dashboard', period, hostId] as const,
-  realtime: () => [...analyticsKeys.all, 'realtime'] as const,
-  trends: (hostId: string) => [...analyticsKeys.all, 'trends', hostId] as const,
+  authErrors: (period: string, includeInternal = false) =>
+    [...analyticsKeys.all, 'auth-errors', period, includeInternal] as const,
+  dashboard: (period: string, hostId: string, includeInternal = false) =>
+    [...analyticsKeys.all, 'dashboard', period, hostId, includeInternal] as const,
+  realtime: (includeInternal = false) => [...analyticsKeys.all, 'realtime', includeInternal] as const,
+  trends: (hostId: string, includeInternal = false) =>
+    [...analyticsKeys.all, 'trends', hostId, includeInternal] as const,
   security: (section: string, period: string) =>
     [...analyticsKeys.all, 'security', section, period] as const,
+}
+
+/** Settings › Network (LAN gateway list); read app-wide by IpAddress. */
+export const networkKeys = {
+  all: ['network'] as const,
+  settings: () => [...networkKeys.all, 'settings'] as const,
 }
 
 export const firewallKeys = {

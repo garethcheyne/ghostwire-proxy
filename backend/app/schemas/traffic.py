@@ -35,6 +35,8 @@ class TrafficLogResponse(BaseModel):
     auth_user: str | None
     is_bot: bool | None = None
     is_streaming: bool | None = None
+    # From a LAN gateway address (NAT loopback; enhancement 15), worked out from the current setting.
+    is_internal: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

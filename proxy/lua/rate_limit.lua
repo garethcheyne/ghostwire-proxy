@@ -80,8 +80,9 @@ function _M.access()
     local client_ip = init.get_client_ip()
     local host = ngx.var.host or "default"
 
-    -- Skip rate limiting for trusted IPs
-    if init.is_trusted_ip(client_ip) then
+    -- Skip rate limiting for trusted IPs, and for the LAN gateway: the whole LAN shares
+    -- its address, so a limit would throttle every LAN device at once (enhancement 15)
+    if init.is_trusted_ip(client_ip) or init.is_lan_gateway(client_ip) then
         return
     end
 

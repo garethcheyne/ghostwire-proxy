@@ -16,7 +16,7 @@ from app.models.user import User
 from app.schemas.access_list import _check_redirect_url
 from app.schemas.agent_detection import AgentDetectionSettings
 from app.schemas.setting import SettingResponse, SettingsBulkUpdate, SettingUpdate
-from app.services import agent_detection_service, cve_mitigation_service, ghostwire_analytics
+from app.services import agent_detection_service, cve_mitigation_service, ghostwire_analytics, lan_gateway
 
 router = APIRouter()
 
@@ -332,6 +332,61 @@ async def update_agent_detection_settings(
     return saved
 
 
+# LAN gateway addresses (enhancement 15): NAT-loopback traffic from the router, logged as
+# internal. Saved only here (the generic /{key} routes refuse the key), so the value is
+# validated, nginx reloads its copy, and the rollups are re-rolled with the new list.
+class NetworkSettingsChange(BaseModel):
+    lan_gateway_ips: list[str]
+
+
+async def _network_view(db: AsyncSession, user: User, gateways: list[str]) -> dict:
+    suggestion = await lan_gateway.suggest(db, gateways) if user.role == "admin" else None
+    return {"lan_gateway_ips": gateways, "suggestion": suggestion}
+
+
+@router.get("/network")
+async def get_network_settings(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The LAN gateway addresses, and (admins) the private address that sent the most
+    requests in the last hour, offered as a suggestion."""
+    return await _network_view(db, current_user, await lan_gateway.load(db))
+
+
+@router.put("/network")
+async def update_network_settings(
+    data: NetworkSettingsChange,
+    request: Request,
+    current_user: User = Depends(get_current_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save the LAN gateway addresses. The proxy picks them up straight away (within a
+    minute at most); the dashboards' summaries are re-rolled in the background."""
+    from app.api.routes.waf import _notify_nginx_reload
+    from app.services import traffic_rollup_service
+
+    try:
+        saved = await lan_gateway.save(db, data.lan_gateway_ips)
+    except lan_gateway.LanGatewayError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from None
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            email=current_user.email,
+            action="lan_gateway_updated",
+            ip_address=get_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            details=f"LAN gateway addresses: {', '.join(saved) or '(none)'}",
+        )
+    )
+    await db.commit()
+    await _notify_nginx_reload()
+    # Re-rolls only when the list differs from the one the summaries were computed with.
+    await traffic_rollup_service.ensure_reroll()
+    return await _network_view(db, current_user, saved)
+
+
 @router.get("/{key}", response_model=SettingResponse)
 async def get_setting(
     key: str,
@@ -369,6 +424,11 @@ def _check_config_setting(key: str, value) -> None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="AI-agent detection settings are saved through /api/settings/agent-detection",
+        )
+    if lan_gateway.is_lan_gateway_key(key):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="LAN gateway addresses are saved through /api/settings/network",
         )
     if cve_mitigation_service.is_mitigation_key(key):
         # A write here wouldn't regenerate the nginx config, so the switch would say one thing and nginx another.

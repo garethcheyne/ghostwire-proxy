@@ -253,6 +253,36 @@ function _M.load_trusted_ips()
     return false
 end
 
+--- Fetch the LAN gateway addresses (NAT loopback, enhancement 15) and store in shared dict.
+function _M.load_lan_gateways()
+    local http = require "resty.http"
+    local httpc = http.new()
+    httpc:set_timeout(5000)
+
+    local url = _M.config.api_url .. "/api/internal/lan-gateways"
+    local res, err = httpc:request_uri(url, {
+        method = "GET",
+        headers = {
+            ["Content-Type"] = "application/json",
+            ["X-Internal-Auth"] = _M.config.internal_auth_token,
+        },
+    })
+
+    if not res then
+        ngx.log(ngx.ERR, "Failed to fetch LAN gateways: ", err)
+        return false
+    end
+
+    if res.status == 200 then
+        config_cache:set("lan_gateways", res.body, _M.config.rule_reload_interval * 2)
+        local ips = cjson.decode(res.body)
+        ngx.log(ngx.INFO, "Loaded ", ips and #ips or 0, " LAN gateway addresses from database")
+        return true
+    end
+
+    return false
+end
+
 --- Fetch honeypot traps from the backend API and store in shared dict.
 function _M.load_honeypot_traps()
     local http = require "resty.http"
@@ -325,6 +355,7 @@ function _M.reload_all_rules()
     _M.load_geoip_rules()
     _M.load_rate_limit_rules()
     _M.load_trusted_ips()
+    _M.load_lan_gateways()
     _M.load_honeypot_traps()
     _M.load_agent_detect_config()
 end
@@ -427,6 +458,17 @@ function _M.get_trusted_ips()
         local ok, ips = pcall(cjson.decode, json)
         if ok then return ips end
         ngx.log(ngx.ERR, "Failed to decode cached trusted IPs JSON")
+    end
+    return nil
+end
+
+--- Get the LAN gateway addresses (IPs and CIDRs) from shared dict.
+function _M.get_lan_gateways()
+    local json = config_cache and config_cache:get("lan_gateways")
+    if json then
+        local ok, ips = pcall(cjson.decode, json)
+        if ok then return ips end
+        ngx.log(ngx.ERR, "Failed to decode cached LAN gateways JSON")
     end
     return nil
 end
@@ -568,14 +610,14 @@ local function ipv6_in_cidr(ip, cidr_ip, mask_bits)
     return true
 end
 
---- Check if an IP is in the trusted IPs list.
+--- Is `ip` one of the entries in `list`, or inside one of its CIDR ranges?
 --- Supports exact IP match (v4 and v6) and CIDR notation (v4 and v6).
-function _M.is_trusted_ip(ip)
-    local trusted = _M.get_trusted_ips()
-    if not trusted or #trusted == 0 then
+function _M.ip_in_list(ip, list)
+    if not ip or type(list) ~= "table" or #list == 0 then
         return false
     end
-    for _, entry in ipairs(trusted) do
+    for _, entry in ipairs(list) do
+        if type(entry) ~= "string" then goto continue end
         if entry == ip then
             return true
         end
@@ -617,8 +659,23 @@ function _M.is_trusted_ip(ip)
             end)
             if ok and cidr_match then return true end
         end
+        ::continue::
     end
     return false
+end
+
+--- Check if an IP is in the trusted IPs list. Trusted IPs skip the WAF, rate limiting,
+--- agent detection and traffic logging.
+function _M.is_trusted_ip(ip)
+    return _M.ip_in_list(ip, _M.get_trusted_ips())
+end
+
+--- Is this a LAN gateway address (enhancement 15)? LAN devices that use a public
+--- hostname come back in through the router's NAT loopback as its address, so this is
+--- the whole LAN: it skips the WAF, rate limiting and agent detection, but unlike a
+--- trusted IP it is still logged (the API labels it internal).
+function _M.is_lan_gateway(ip)
+    return _M.ip_in_list(ip, _M.get_lan_gateways())
 end
 
 -- ============================================================================

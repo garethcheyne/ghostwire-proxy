@@ -532,7 +532,8 @@ class SystemMonitorService:
         """Throughput buckets via traffic_query.aggregate: whole-hour strides read the
         hourly rollup (plus the not-yet-rolled tail), sub-hour strides (1h / 6h
         periods only) read raw rows. Raw reads run under a statement timeout."""
-        f = tq.TrafficFilters(start=start_time)
+        # The load the proxy carried: LAN gateway (internal) traffic counts here.
+        f = tq.TrafficFilters(start=start_time, include_internal=True)
         rows = await tq.aggregate(db, f, (), stride=interval, order="bucket")
 
         # Timestamps stay naive UTC ("2026-12-17T10:00:00"), as this endpoint always returned.

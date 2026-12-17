@@ -397,7 +397,9 @@ end
 
 function _M.access()
     local ip = init.get_client_ip()
-    if not ip or init.is_trusted_ip(ip) then return end
+    -- The LAN gateway is every LAN device at once (NAT loopback): their merged bursts
+    -- could score as an agent and get the labyrinth served to the LAN (enhancement 15).
+    if not ip or init.is_trusted_ip(ip) or init.is_lan_gateway(ip) then return end
 
     -- Bans (auto-ban included) are enforced here because this hook runs on every host;
     -- the WAF's own blocklist check only runs where exploit blocking is switched on.
@@ -446,7 +448,7 @@ function _M.log()
     if not cfg or not cfg.agentdef_enabled then return end
 
     local ip = init.get_client_ip()
-    if not ip or init.is_trusted_ip(ip) then return end
+    if not ip or init.is_trusted_ip(ip) or init.is_lan_gateway(ip) then return end
 
     local uri = ngx.var.uri or ""
     local args = ngx.var.query_string or ""

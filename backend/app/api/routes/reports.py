@@ -78,6 +78,7 @@ async def _get_host(db: AsyncSession, host_id: str) -> ProxyHost:
 async def get_host_report(
     host_id: str,
     period: str = Query("30d", pattern="^(24h|7d|30d|90d|365d)$"),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -91,21 +92,23 @@ async def get_host_report(
     ttl = {"24h": 60, "7d": 180, "30d": 300, "90d": 600, "365d": 900}.get(period, 300)
 
     async def _compute():
-        return await build_host_report(db, host, period)
+        return await build_host_report(db, host, period, include_internal=include_internal)
 
-    return await cached_json(f"report:host:{host_id}:{period}", ttl=ttl, producer=_compute)
+    key = f"report:host:{host_id}:{period}:{int(include_internal)}"
+    return await cached_json(key, ttl=ttl, producer=_compute)
 
 
 @router.get("/hosts/{host_id}/email-preview")
 async def preview_host_report_email(
     host_id: str,
     period: str = Query("7d", pattern="^(24h|7d|30d|90d|365d)$"),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """The exact HTML a scheduled email would contain, for checking before sending."""
     host = await _get_host(db, host_id)
-    report = await build_host_report(db, host, period)
+    report = await build_host_report(db, host, period, include_internal=include_internal)
     subject, text, html = render_report_email(report)
     return {"subject": subject, "text": text, "html": html}
 
@@ -115,6 +118,7 @@ async def send_host_report_now(
     host_id: str,
     payload: dict,
     period: str = Query("7d", pattern="^(24h|7d|30d|90d|365d)$"),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -126,7 +130,7 @@ async def send_host_report_now(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No recipients specified")
 
     host = await _get_host(db, host_id)
-    report = await build_host_report(db, host, period)
+    report = await build_host_report(db, host, period, include_internal=include_internal)
     subject, text, html = render_report_email(report)
 
     try:

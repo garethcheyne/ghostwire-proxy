@@ -29,9 +29,9 @@ from app.models.traffic_log import TrafficLog
 from app.models.user import User
 from app.models.waf import ThreatActor, ThreatEvent
 from app.schemas.traffic import TrafficLogResponse, TrafficStatsResponse
+from app.services import lan_gateway, traffic_rollup_service
 from app.services import traffic_nodes as tn
 from app.services import traffic_query as tq
-from app.services import traffic_rollup_service
 from app.services.enrichment_service import backfill_enrichment
 
 router = APIRouter()
@@ -70,6 +70,7 @@ def traffic_filters(default_range: str | None) -> Callable[..., tq.TrafficFilter
         bot: bool | None = Query(None),
         min_rt: int | None = Query(None, ge=0, description="Slower than (ms)"),
         search: str | None = Query(None, max_length=200),
+        include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     ) -> tq.TrafficFilters:
         try:
             s, e = tq.resolve_range(range, start or start_date, end or end_date, default=default_range)
@@ -92,6 +93,7 @@ def traffic_filters(default_range: str | None) -> Callable[..., tq.TrafficFilter
                 bot=bot,
                 min_response_ms=min_rt,
                 search=search or None,
+                include_internal=include_internal,
             )
         except tq.FilterError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -126,7 +128,10 @@ async def list_traffic_logs(
     X-Total-Count carries the number of matches. It is exact when the filters are
     ones the hourly rollup keeps (time, host, backend, status); otherwise counting
     stops at 10,000 and X-Total-Count-Capped is "true".
+
+    LAN gateway (NAT loopback) requests are always listed, flagged ``is_internal``.
     """
+    f.include_internal = True
     rows = await tq.list_logs(db, f, skip=skip, limit=limit)
     if len(rows) < limit and (rows or skip == 0):
         # A short page is the last one: no need to count (a raw count of a rare
@@ -147,6 +152,7 @@ async def get_traffic_stats(
     proxy_host_id: str | None = None,
     days: int = Query(30, ge=1, le=365),
     include_top_ips: bool = Query(True, description="Top client IPs need a raw scan of the window; the UI skips them"),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -155,13 +161,17 @@ async def get_traffic_stats(
     avg_response_time leaves out websocket/SSE responses (their duration is how long
     the connection stayed open).
     """
-    cache_key = f"traffic:stats2:{proxy_host_id or 'all'}:{days}:{int(include_top_ips)}"
+    cache_key = f"traffic:stats2:{proxy_host_id or 'all'}:{days}:{int(include_top_ips)}:{int(include_internal)}"
 
     async def _compute() -> TrafficStatsResponse:
         now = datetime.now(UTC)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week_start = today_start - timedelta(days=today_start.weekday())
-        f = tq.TrafficFilters(start=now - timedelta(days=days), host_ids=[proxy_host_id] if proxy_host_id else [])
+        f = tq.TrafficFilters(
+            start=now - timedelta(days=days),
+            host_ids=[proxy_host_id] if proxy_host_id else [],
+            include_internal=include_internal,
+        )
         watermark = await tq.rolled_until(db)
         # Day buckets (UTC midnight-aligned) give today / this week exactly.
         rows = await tq.aggregate(
@@ -498,6 +508,7 @@ def _geo_ttl(days: int) -> int:
 async def get_geo_heatmap(
     proxy_host_id: str | None = None,
     days: int = Query(30, ge=1, le=365),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -518,11 +529,14 @@ async def get_geo_heatmap(
         )
         if proxy_host_id:
             query = query.where(TrafficLog.proxy_host_id == proxy_host_id)
+        internal = lan_gateway.exclusion_clause(include_internal)
+        if internal is not None:
+            query = query.where(internal)
         await tq._raw_timeout(db)
         rows = (await db.execute(query)).all()
         return [{"country_code": r[0], "country_name": r[1] or r[0], "count": r[2]} for r in rows]
 
-    key = f"traffic:geo:countries:{proxy_host_id or 'all'}:{days}"
+    key = f"traffic:geo:countries:{proxy_host_id or 'all'}:{days}:{int(include_internal)}"
     return await cached_json(key, ttl=_geo_ttl(days), producer=_compute)
 
 
@@ -530,6 +544,7 @@ async def get_geo_heatmap(
 async def get_city_heatmap(
     proxy_host_id: str | None = None,
     days: int = Query(30, ge=1, le=365),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -539,13 +554,15 @@ async def get_city_heatmap(
     """
 
     async def _compute() -> list[dict]:
-        return await _city_heatmap(db, proxy_host_id, days)
+        return await _city_heatmap(db, proxy_host_id, days, include_internal)
 
-    key = f"traffic:geo:cities:{proxy_host_id or 'all'}:{days}"
+    key = f"traffic:geo:cities:{proxy_host_id or 'all'}:{days}:{int(include_internal)}"
     return await cached_json(key, ttl=_geo_ttl(days), producer=_compute)
 
 
-async def _city_heatmap(db: AsyncSession, proxy_host_id: str | None, days: int) -> list[dict]:
+async def _city_heatmap(
+    db: AsyncSession, proxy_host_id: str | None, days: int, include_internal: bool = False
+) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=days)
     base_filter = [
         TrafficLog.timestamp >= since,
@@ -554,6 +571,9 @@ async def _city_heatmap(db: AsyncSession, proxy_host_id: str | None, days: int) 
     ]
     if proxy_host_id:
         base_filter.append(TrafficLog.proxy_host_id == proxy_host_id)
+    internal = lan_gateway.exclusion_clause(include_internal, col="traffic_logs.client_ip")
+    if internal is not None:
+        base_filter.append(internal)
     query = (
         select(
             IpEnrichment.city,
@@ -700,6 +720,7 @@ async def get_traffic_log(
         **{c: getattr(log, c) for c in tq.LIST_COLUMNS},
         host_name=names.get(log.proxy_host_id),
         city=enr.city if enr else None,
+        is_internal=lan_gateway.is_lan_gateway(log.client_ip),
     ).model_dump()
     return {
         **base,

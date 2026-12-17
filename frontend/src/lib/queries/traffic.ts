@@ -25,6 +25,8 @@ export interface TrafficFilters {
   ua?: string
   bot?: 'bot' | 'human'
   minRt?: string // ms
+  /** Include LAN gateway (NAT loopback) traffic; the API leaves it out by default. */
+  internal?: boolean
 }
 
 export const EMPTY_FILTERS: TrafficFilters = {
@@ -62,6 +64,7 @@ export function filtersToParams(f: TrafficFilters): URLSearchParams {
   if (f.ua) p.set('ua', f.ua)
   if (f.bot) p.set('bot', f.bot === 'bot' ? 'true' : 'false')
   if (f.minRt) p.set('min_rt', f.minRt)
+  if (f.internal) p.set('include_internal', 'true')
   return p
 }
 
@@ -89,6 +92,7 @@ export function parseFilters(sp: URLSearchParams): TrafficFilters {
     ua: sp.get('ua') ?? undefined,
     bot: bot === 'true' ? 'bot' : bot === 'false' ? 'human' : undefined,
     minRt: minRt && /^\d+$/.test(minRt) ? minRt : undefined,
+    internal: sp.get('include_internal') === 'true' || undefined,
   }
 }
 
@@ -397,6 +401,8 @@ export function useTrafficLogDetail(id: string | undefined) {
 export interface TrafficLogParams {
   page: number
   limit: number
+  /** Sent as include_internal (the list itself always has internal rows, flagged is_internal). */
+  includeInternal?: boolean
   proxyHostId?: string
   /** Status class base: 200, 300, 400 or 500. Expanded to a min/max range. */
   statusClass?: string
@@ -420,6 +426,7 @@ export function useTrafficLogs(params: TrafficLogParams) {
       })
       if (params.proxyHostId) query.set('proxy_host_id', params.proxyHostId)
       if (params.search) query.set('search', params.search)
+      if (params.includeInternal) query.set('include_internal', 'true')
       // The filter offers whole status classes ("4xx"); the API takes a range.
       if (params.statusClass) {
         const base = Number(params.statusClass)

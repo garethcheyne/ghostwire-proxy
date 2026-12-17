@@ -66,8 +66,8 @@ export function TrafficFiltersBar({ filters, onChange, locked = {} }: TrafficFil
   // Option lists come from the data in the current time window only, so they
   // stay short and cheap (rollup-backed).
   const rangeOnly = useMemo<TrafficFilters>(
-    () => ({ ...EMPTY_FILTERS, range: filters.range, start: filters.start, end: filters.end }),
-    [filters.range, filters.start, filters.end]
+    () => ({ ...EMPTY_FILTERS, range: filters.range, start: filters.start, end: filters.end, internal: filters.internal }),
+    [filters.range, filters.start, filters.end, filters.internal]
   )
   const { data: backends } = useTrafficBackends(rangeOnly, 'hostport', !locked.backend)
   const { data: countries } = useTrafficTop(rangeOnly, 'country', TOP_COUNTRIES_LIMIT)
@@ -156,6 +156,8 @@ export function TrafficFiltersBar({ filters, onChange, locked = {} }: TrafficFil
                       host: locked.host ? filters.host : [],
                       backend: locked.backend ? filters.backend : [],
                       clientIp: locked.clientIp ? filters.clientIp : undefined,
+                      // A view switch, not a filter: quick views keep it.
+                      internal: filters.internal,
                       ...v.filters,
                     })
                   }
@@ -179,6 +181,7 @@ export function TrafficFiltersBar({ filters, onChange, locked = {} }: TrafficFil
                 host: locked.host ? filters.host : [],
                 backend: locked.backend ? filters.backend : [],
                 clientIp: locked.clientIp ? filters.clientIp : undefined,
+                internal: filters.internal,
               })
             }
           >

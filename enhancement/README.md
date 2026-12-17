@@ -24,8 +24,8 @@ speculation. Ordered by severity/impact.
 | [12](12-test-suite-could-drop-the-production-database.md) | Test suite could drop the production database | **Critical** | Partial | "how did the database get purged?" |
 | [13](13-fresh-install-cannot-run-migrations.md) | A fresh install cannot run its own migrations | **High** | Not started | "would a new deployment even come up?" |
 | [14](14-admin-ui-slow-raw-log-scans.md) | Admin pages scan raw traffic logs (up to 112 s) | **High** | Partly done (new rollups deferred) | "the UI takes time to render" |
-| [15](15-lan-gateway-internal-traffic.md) | LAN gateway: log NAT-loopback traffic as internal | Medium | Not started | "why is it logging my gateway 192.168.0.1?" |
-| [16](16-ip-hover-card-everywhere-with-ban.md) | IP hover card everywhere, with block / firewall-ban | Medium | Not started | "I should be able to ban from the IP card" |
+| [15](15-lan-gateway-internal-traffic.md) | LAN gateway: log NAT-loopback traffic as internal | Medium | Done | "why is it logging my gateway 192.168.0.1?" |
+| [16](16-ip-hover-card-everywhere-with-ban.md) | IP hover card everywhere, with block / firewall-ban | Medium | Done | "I should be able to ban from the IP card" |
 
 ## Quick summary
 

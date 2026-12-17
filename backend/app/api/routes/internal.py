@@ -325,6 +325,17 @@ async def get_trusted_ips(
         return []
 
 
+@router.get("/lan-gateways")
+async def get_lan_gateways(
+    db: AsyncSession = Depends(get_db),
+):
+    """LAN gateway addresses (IPs and CIDRs) for Lua to cache: NAT-loopback traffic from the
+    router. It is logged (as internal) but skips the WAF, rate limiting and agent detection."""
+    from app.services import lan_gateway
+
+    return await lan_gateway.load(db)
+
+
 @router.get("/analytics-config")
 async def get_analytics_config(
     db: AsyncSession = Depends(get_db),

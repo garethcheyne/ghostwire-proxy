@@ -117,8 +117,9 @@ function _M.check_request()
     local user_agent = ngx.var.http_user_agent or ""
     local client_ip = init.get_client_ip()
 
-    -- Skip all checks for trusted IPs
-    if init.is_trusted_ip(client_ip) then
+    -- Skip all checks for trusted IPs, and for the LAN gateway (NAT loopback: every LAN
+    -- device that uses a public hostname; enhancement 15, an accepted trade-off)
+    if init.is_trusted_ip(client_ip) or init.is_lan_gateway(client_ip) then
         return true, nil
     end
 

@@ -452,9 +452,9 @@ async def maybe_autoban(db: AsyncSession, client_ip: str) -> str | None:
     """Ban a detected agent if auto-ban is on and it has earned it. Returns the action
     applied, or None.
 
-    It bans when all hold: auto-ban is on; the IP is public and not on the allowlist
-    (LAN clients reach the proxy as the router's address, so banning one would cut off
-    the whole LAN); its score has reached the ban score; it has been observed for the
+    It bans when all hold: auto-ban is on; the IP is public, not on the allowlist and not
+    a LAN gateway address (LAN clients reach the proxy as the router's address, so banning
+    one would cut off the whole LAN); its score has reached the ban score; it has been observed for the
     observation window since it was confirmed (so deception finishes the capture first);
     and it isn't already blocked. An agent that comes back after a temporary block runs
     out is banned again on its next detection, since its window is long past.
@@ -468,10 +468,15 @@ async def maybe_autoban(db: AsyncSession, client_ip: str) -> str | None:
         return None
 
     from app.models.waf import ThreatActor
+    from app.services import lan_gateway
     from app.services.firewall_service import is_bannable
     from app.services.threat_service import apply_response
 
     if not is_bannable(client_ip) or is_allowlisted(client_ip, cfg.get("agentdef_allowlist")):
+        return None
+    # A LAN gateway is the whole LAN (NAT loopback). Private gateways are already not
+    # bannable above; this also covers one configured with a public address.
+    if lan_gateway.is_lan_gateway(client_ip):
         return None
 
     profile = (

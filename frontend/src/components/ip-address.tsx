@@ -1,15 +1,38 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { Globe, Shield, AlertTriangle, Crosshair, Loader2, Tag, BarChart3 } from 'lucide-react'
+import {
+  Globe,
+  Shield,
+  AlertTriangle,
+  Crosshair,
+  Loader2,
+  Tag,
+  BarChart3,
+  Ban,
+  ChevronDown,
+  Flame,
+  Router,
+  ShieldCheck,
+} from 'lucide-react'
 import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from '@/components/ui/hover-card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import api from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { useSession } from '@/lib/auth-client'
 import { useKnownIpMap } from '@/lib/queries/known-ips'
+import { useIsLanGateway } from '@/lib/queries/network'
+import { BLOCKED_STATUSES, useIpBlockStatus, type IpBlockStatus } from '@/lib/queries/waf'
 import { useIpActions } from '@/components/ip-actions-provider'
 
 interface IpAddressProps {
@@ -17,6 +40,8 @@ interface IpAddressProps {
   countryCode?: string | null
   countryName?: string | null
   className?: string
+  /** The row is known to be LAN gateway traffic (a request's is_internal): label it so. */
+  isInternal?: boolean
 }
 
 // Simple in-memory cache for enrichment data
@@ -45,14 +70,26 @@ export function CountryBadge({ code, name }: { code: string; name?: string | nul
  *   <IpAddress ip="1.2.3.4" />
  *   <IpAddress ip="1.2.3.4" countryCode="US" countryName="United States" />
  */
-export function IpAddress({ ip, countryCode, countryName, className }: IpAddressProps) {
+export function IpAddress({ ip, countryCode, countryName, className, isInternal }: IpAddressProps) {
   // One shared, cached fetch of the operator's labels — not a request per row.
   const knownIps = useKnownIpMap()
   const known = knownIps[ip]
+  // The router standing in for LAN devices (Settings › Network); also one shared fetch.
+  const isGateway = useIsLanGateway(ip)
   const [data, setData] = useState<any | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
-  const { labelIp, showReport } = useIpActions()
+  const { labelIp, showReport, blockIp, firewallBanIp, unblockIp } = useIpActions()
+  const { data: session } = useSession()
+  const isAdmin = session?.user?.role === 'admin'
+
+  // Controlled so the card stays open while its Block menu (a portal outside the card) is open.
+  const [open, setOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  // Asked for once the card has opened; every card for this IP shares the answer.
+  const [statusWanted, setStatusWanted] = useState(false)
+  const statusQuery = useIpBlockStatus(ip, statusWanted)
+  const status = statusQuery.data
 
   const fetchEnrichment = useCallback(async () => {
     // Check cache
@@ -75,13 +112,33 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
     }
   }, [ip])
 
+  const handleOpenChange = (next: boolean) => {
+    if (!next && menuOpen) return
+    setOpen(next)
+    if (next) {
+      setStatusWanted(true)
+      void fetchEnrichment()
+    }
+  }
+
+  /**
+   * Closes the card, then runs an action (each one confirms in its own dialog). The Block menu is
+   * non-modal, so no menu layer is still holding the page's pointer events when the dialog opens.
+   */
+  const run = (action: () => void) => {
+    setMenuOpen(false)
+    setOpen(false)
+    action()
+  }
+
+  const ctx = { isPrivate: status?.is_private }
+  const gateway = isGateway || Boolean(isInternal) || Boolean(status?.is_lan_gateway)
+
   return (
-    <HoverCard openDelay={300} closeDelay={100}>
+    <HoverCard open={open} onOpenChange={handleOpenChange} openDelay={300} closeDelay={100}>
       <HoverCardTrigger asChild>
         <button
           className={`inline-flex items-center gap-1.5 font-mono text-xs font-semibold hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${className || ''}`}
-          onMouseEnter={fetchEnrichment}
-          onFocus={fetchEnrichment}
           onClick={(e) => {
             // Rows around this are often clickable; without this the row's own
             // handler fires too and opens a second dialog behind ours.
@@ -90,7 +147,17 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
           }}
           data-private="ip"
         >
-          {countryCode && <CountryBadge code={countryCode} name={countryName} />}
+          {gateway ? (
+            <span
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium shrink-0 bg-muted text-muted-foreground"
+              title="Your router, standing in for devices on your own network"
+            >
+              <Router className="h-3 w-3" />
+              LAN (via gateway)
+            </span>
+          ) : (
+            countryCode && <CountryBadge code={countryCode} name={countryName} />
+          )}
           {known && (
             <span
               className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
@@ -106,13 +173,32 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
           <span data-private="ip">{ip}</span>
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="top" align="start" className="w-80 p-0">
-        <div className="p-3 border-b bg-muted/30">
+      <HoverCardContent
+        side="top"
+        align="start"
+        className="w-80 p-0"
+        // React events bubble out of portals: keep clicks in the card away from a clickable row.
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-3 border-b bg-muted/30 space-y-1">
           <div className="flex items-center gap-2">
             <Crosshair className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <code className="text-sm font-bold">{ip}</code>
           </div>
+          <StatusLine status={status} />
         </div>
+
+        {gateway && (
+          <div className="p-3 border-b space-y-1">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+              <Router className="h-3 w-3" /> LAN (via gateway)
+            </h4>
+            <p className="text-xs text-muted-foreground">
+              This is your router. Devices on your own network that open a site by its public name
+              come back in through it, so their requests show its address instead of theirs.
+            </p>
+          </div>
+        )}
 
         {loading && (
           <div className="flex items-center justify-center py-8 text-muted-foreground">
@@ -129,7 +215,8 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
 
         {data && !loading && (
           <div className="divide-y">
-            {/* Location */}
+            {/* Location (the gateway is a private address: it has none) */}
+            {!gateway && (
             <div className="p-3 space-y-1.5">
               <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                 <Globe className="h-3 w-3" /> Location
@@ -141,6 +228,7 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
                 <Row label="TZ" value={data.timezone} />
               </div>
             </div>
+            )}
 
             {/* Network */}
             <div className="p-3 space-y-1.5">
@@ -203,9 +291,107 @@ export function IpAddress({ ip, countryCode, countryName, className }: IpAddress
             View traffic
           </Button>
         </div>
+        {isAdmin && (
+          <div className="p-2 border-t bg-muted/30">
+            {statusQuery.isPending ? (
+              <div className="flex items-center justify-center gap-2 py-1 text-[11px] text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Checking block status…
+              </div>
+            ) : !status ? (
+              <p className="py-1 text-center text-[11px] text-muted-foreground">
+                Couldn&apos;t load this IP&apos;s block status.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {!status.can_block && status.reason_cannot_block && (
+                  <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+                    <ShieldCheck className="h-3 w-3 mt-0.5 shrink-0" />
+                    {status.reason_cannot_block}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  {status.can_block &&
+                    status.current_status !== 'perm_blocked' &&
+                    status.current_status !== 'firewall_banned' && (
+                      <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" size="sm" className="flex-1 text-xs">
+                            <Ban className="h-3 w-3" />
+                            Block
+                            <ChevronDown className="h-3 w-3" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
+                          <DropdownMenuItem onSelect={() => run(() => void blockIp(ip, 1440, ctx))}>
+                            For 24 hours
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => run(() => void blockIp(ip, 10080, ctx))}>
+                            For 7 days
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => run(() => void blockIp(ip, null, ctx))}
+                          >
+                            Permanently
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  {status.can_firewall_ban && status.current_status !== 'firewall_banned' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-1 text-xs text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
+                      onClick={() => run(() => void firewallBanIp(ip, ctx))}
+                    >
+                      <Flame className="h-3 w-3" />
+                      Firewall ban
+                    </Button>
+                  )}
+                  {BLOCKED_STATUSES.includes(status.current_status) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-1 text-xs"
+                      onClick={() => run(() => void unblockIp(ip))}
+                    >
+                      <ShieldCheck className="h-3 w-3" />
+                      Unblock
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </HoverCardContent>
 
     </HoverCard>
+  )
+}
+
+/** "Blocked until …", "Blocked permanently", "Firewall banned", or nothing. */
+function StatusLine({ status }: { status: IpBlockStatus | undefined }) {
+  if (!status) return null
+  let text: string | null = null
+  if (status.current_status === 'firewall_banned') text = 'Firewall banned'
+  else if (status.current_status === 'perm_blocked') text = 'Blocked permanently'
+  else if (status.current_status === 'temp_blocked') {
+    text = status.temp_block_until
+      ? `Blocked until ${new Date(status.temp_block_until).toLocaleString(undefined, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })}`
+      : 'Blocked'
+  }
+  if (!text) return null
+  return (
+    <p className="flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400">
+      <Ban className="h-3 w-3 shrink-0" />
+      {text}
+    </p>
   )
 }
 

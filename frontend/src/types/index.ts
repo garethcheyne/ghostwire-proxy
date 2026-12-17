@@ -318,6 +318,8 @@ export interface TrafficLog {
   country_name: string | null
   city: string | null
   auth_user: string | null
+  /** From the LAN gateway (your own devices through the router's NAT loopback). */
+  is_internal?: boolean
 }
 
 export interface TrafficStats {

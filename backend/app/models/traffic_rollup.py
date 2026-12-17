@@ -9,7 +9,7 @@ All hours before ``TrafficRollupState.rolled_until`` are complete; the tail afte
 is always read from traffic_logs.
 """
 
-from sqlalchemy import BigInteger, Column, DateTime, Index, SmallInteger, String
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, SmallInteger, String, Text, false
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.core.database import Base
@@ -24,6 +24,9 @@ class TrafficRollupHourly(Base):
     # when nginx tried several. '' when none was recorded (served by nginx itself).
     upstream = Column(String(255), primary_key=True, default="")
     status = Column(SmallInteger, primary_key=True)
+    # From a LAN gateway address (NAT loopback, enhancement 15; migration 0026). Dashboards
+    # leave these out unless "Show internal traffic" is on.
+    internal = Column(Boolean, primary_key=True, nullable=False, default=False, server_default=false())
 
     requests = Column(BigInteger, nullable=False, default=0)
     bot_requests = Column(BigInteger, nullable=False, default=0)
@@ -53,6 +56,7 @@ class TrafficRollupMethodHourly(Base):
     bucket = Column(DateTime(timezone=True), primary_key=True)
     proxy_host_id = Column(String(36), primary_key=True)
     request_method = Column(String(10), primary_key=True)
+    internal = Column(Boolean, primary_key=True, nullable=False, default=False, server_default=false())
     requests = Column(BigInteger, nullable=False, default=0)
 
 
@@ -62,4 +66,7 @@ class TrafficRollupState(Base):
     id = Column(SmallInteger, primary_key=True, default=1)
     # Every hour before this is summarised; NULL until the first run.
     rolled_until = Column(DateTime(timezone=True), nullable=True)
+    # The LAN gateway list (JSON) ``internal`` was computed with; NULL = none. When the saved
+    # setting differs, traffic_rollup_service re-rolls the summaries.
+    internal_ips = Column(Text, nullable=True)
     updated_at = Column(DateTime(timezone=True), nullable=True)

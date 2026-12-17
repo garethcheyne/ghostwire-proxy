@@ -30,6 +30,8 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
+import { InternalTrafficSwitch } from '@/components/traffic/internal-traffic-switch'
+import { useIncludeInternal } from '@/lib/use-include-internal'
 
 const PERIODS = ['24h', '7d', '30d', '90d'] as const
 type Period = (typeof PERIODS)[number]
@@ -112,6 +114,8 @@ export default function AnalyticsPage() {
   // '' = all hosts. The dashboard endpoint has always accepted proxy_host_id;
   // the UI just never sent it, so every figure was fleet-wide.
   const [selectedHost, setSelectedHost] = useState('')
+  // LAN gateway traffic is left out unless switched on; kept in the URL so links keep it.
+  const [includeInternal, setIncludeInternal] = useIncludeInternal()
   const { data: hosts = [] } = useAllProxyHosts()
   const selectedHostName =
     hosts.find((h) => h.id === selectedHost)?.domain_names?.[0] ?? null
@@ -123,10 +127,11 @@ export default function AnalyticsPage() {
   const pollEvery = autoRefresh ? refreshInterval * 1000 : false
 
   const dashboardQuery = useQuery({
-    queryKey: analyticsKeys.dashboard(period, selectedHost),
+    queryKey: analyticsKeys.dashboard(period, selectedHost, includeInternal),
     queryFn: async () => {
       const params = new URLSearchParams({ period })
       if (selectedHost) params.set('proxy_host_id', selectedHost)
+      if (includeInternal) params.set('include_internal', 'true')
       const response = await api.get<AnalyticsDashboard>(`/api/analytics/dashboard?${params}`)
       return response.data
     },
@@ -143,10 +148,11 @@ export default function AnalyticsPage() {
   // past the retention window. Its own query because it has a different range
   // (90 days) and a much cheaper cache than the live dashboard.
   const trendsQuery = useQuery({
-    queryKey: analyticsKeys.trends(selectedHost),
+    queryKey: analyticsKeys.trends(selectedHost, includeInternal),
     queryFn: async () => {
       const params = new URLSearchParams({ days: '90' })
       if (selectedHost) params.set('proxy_host_id', selectedHost)
+      if (includeInternal) params.set('include_internal', 'true')
       const response = await api.get<TrendsData>(`/api/analytics/trends?${params}`)
       return response.data
     },
@@ -155,8 +161,13 @@ export default function AnalyticsPage() {
 
   // Refreshed with the dashboard (auto-refresh or the Refresh button), not on a timer of its own.
   const realtimeQuery = useQuery({
-    queryKey: analyticsKeys.realtime(),
-    queryFn: async () => (await api.get<RealtimeStats>('/api/analytics/realtime')).data,
+    queryKey: analyticsKeys.realtime(includeInternal),
+    queryFn: async () =>
+      (
+        await api.get<RealtimeStats>('/api/analytics/realtime', {
+          params: includeInternal ? { include_internal: true } : undefined,
+        })
+      ).data,
     staleTime: 0,
     refetchInterval: pollEvery,
   })
@@ -226,6 +237,7 @@ export default function AnalyticsPage() {
                 ))}
               </TabsList>
             </Tabs>
+            <InternalTrafficSwitch checked={includeInternal} onCheckedChange={setIncludeInternal} />
             <Button
               variant="outline"
               size="lg"
@@ -376,11 +388,12 @@ export default function AnalyticsPage() {
               <LogsTab
                 formatBytes={formatBytes}
                 formatResponseTime={formatResponseTime}
+                includeInternal={includeInternal}
               />
             </TabsContent>
 
             <TabsContent value="security">
-              <SecurityTab period={period} />
+              <SecurityTab period={period} includeInternal={includeInternal} />
             </TabsContent>
 
             <TabsContent value="performance">

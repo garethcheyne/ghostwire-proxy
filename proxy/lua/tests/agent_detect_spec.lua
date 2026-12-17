@@ -12,6 +12,7 @@ package.loaded["init"] = {
     config = { api_url = "http://x", internal_auth_token = "t" },
     get_client_ip = function() return "203.0.113.9" end,
     is_trusted_ip = function() return false end,
+    is_lan_gateway = function() return false end,
     get_agent_detect_config = function() return nil end,
     get_agent_honeytokens = function() return nil end,
 }

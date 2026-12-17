@@ -15,6 +15,7 @@ from app.models.analytics import AnalyticsDaily, AnalyticsGeo
 from app.models.proxy_host import ProxyHost
 from app.models.traffic_log import TrafficLog
 from app.models.user import User
+from app.services import lan_gateway
 from app.services import traffic_query as tq
 
 logger = logging.getLogger(__name__)
@@ -142,16 +143,17 @@ def parse_user_agent(user_agent: str | None) -> str:
 async def get_analytics_dashboard(
     period: str = Query("7d", pattern="^(24h|7d|30d|90d)$"),
     proxy_host_id: str | None = None,
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Get comprehensive analytics dashboard data."""
 
-    # Cache key based on period + optional host filter
-    cache_key = f"analytics:dashboard:{period}:{proxy_host_id or 'all'}"
+    # Cache key based on period + optional host filter + internal traffic
+    cache_key = f"analytics:dashboard:{period}:{proxy_host_id or 'all'}:{int(include_internal)}"
 
     async def _compute():
-        return await _compute_dashboard(db, period, proxy_host_id)
+        return await _compute_dashboard(db, period, proxy_host_id, include_internal)
 
     # Longer periods change slowly — scale TTL accordingly
     ttl_map = {"24h": 60, "7d": 300, "30d": 900, "90d": 1800}
@@ -265,7 +267,9 @@ def _avg_rt(m: dict) -> float | None:
     return round(m["rt_sum"] / m["rt_count"], 2) if m["rt_count"] else None
 
 
-async def _compute_dashboard(db: AsyncSession, period: str, proxy_host_id: str | None) -> AnalyticsDashboard:
+async def _compute_dashboard(
+    db: AsyncSession, period: str, proxy_host_id: str | None, include_internal: bool = False
+) -> AnalyticsDashboard:
     now = datetime.now(UTC)
     window, stride, time_format = _PERIODS[period]
     # On a whole hour, so the rollup covers the whole window but the newest
@@ -274,8 +278,10 @@ async def _compute_dashboard(db: AsyncSession, period: str, proxy_host_id: str |
     start_time = tq.floor_hour(now - window)
     prev_start_time = start_time - window
     host_ids = [proxy_host_id] if proxy_host_id else []
-    f = tq.TrafficFilters(start=start_time, host_ids=host_ids)
-    prev_f = tq.TrafficFilters(start=prev_start_time, end=start_time, host_ids=host_ids)
+    f = tq.TrafficFilters(start=start_time, host_ids=host_ids, include_internal=include_internal)
+    prev_f = tq.TrafficFilters(
+        start=prev_start_time, end=start_time, host_ids=host_ids, include_internal=include_internal
+    )
 
     host_filter = "AND proxy_host_id = :host" if proxy_host_id else ""
     # Retention keeps only so much raw traffic. When the previous period starts
@@ -293,6 +299,7 @@ async def _compute_dashboard(db: AsyncSession, period: str, proxy_host_id: str |
     raw_timeout = _RAW_TIMEOUT_MS[period]
     if proxy_host_id:
         raw_params["host"] = proxy_host_id
+    host_filter += lan_gateway.raw_filter(raw_params, include_internal)
 
     async def _q(fn):
         async with AsyncSessionLocal() as s:
@@ -484,9 +491,12 @@ async def _compute_dashboard(db: AsyncSession, period: str, proxy_host_id: str |
 
 @router.get("/realtime")
 async def get_realtime_stats(
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
 ):
     """Get real-time stats for the last 5 minutes."""
+    internal = lan_gateway.exclusion_clause(include_internal)
+    extra = [internal] if internal is not None else []
 
     async def _compute():
         now = datetime.now(UTC)
@@ -498,12 +508,12 @@ async def get_realtime_stats(
                 return (await s.execute(query)).scalar() or 0
 
         requests_5min, requests_1min, active_visitors, recent_errors = await asyncio.gather(
-            _q(select(func.count(TrafficLog.id)).where(TrafficLog.timestamp >= five_min_ago)),
-            _q(select(func.count(TrafficLog.id)).where(TrafficLog.timestamp >= one_min_ago)),
-            _q(select(func.count(distinct(TrafficLog.client_ip))).where(TrafficLog.timestamp >= five_min_ago)),
+            _q(select(func.count(TrafficLog.id)).where(TrafficLog.timestamp >= five_min_ago, *extra)),
+            _q(select(func.count(TrafficLog.id)).where(TrafficLog.timestamp >= one_min_ago, *extra)),
+            _q(select(func.count(distinct(TrafficLog.client_ip))).where(TrafficLog.timestamp >= five_min_ago, *extra)),
             _q(
                 select(func.count(TrafficLog.id)).where(
-                    and_(TrafficLog.timestamp >= five_min_ago, TrafficLog.status >= 400)
+                    and_(TrafficLog.timestamp >= five_min_ago, TrafficLog.status >= 400, *extra)
                 )
             ),
         )
@@ -516,12 +526,13 @@ async def get_realtime_stats(
             "timestamp": now.isoformat(),
         }
 
-    return await cached_json("analytics:realtime", ttl=10, producer=_compute)
+    return await cached_json(f"analytics:realtime:{int(include_internal)}", ttl=10, producer=_compute)
 
 
 @router.get("/auth-errors")
 async def get_auth_errors(
     period: str = Query("24h", pattern="^(1h|24h|7d|30d|90d)$"),
+    include_internal: bool = Query(False, description="Include LAN gateway (NAT loopback) traffic"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -533,7 +544,9 @@ async def get_auth_errors(
     """
     from app.models.audit_log import AuditLog
 
-    cache_key = f"analytics:auth_errors:{period}"
+    cache_key = f"analytics:auth_errors:{period}:{int(include_internal)}"
+    internal = lan_gateway.exclusion_clause(include_internal)
+    extra = [internal] if internal is not None else []
 
     async def _compute() -> dict:
         now = datetime.now(UTC)
@@ -547,7 +560,7 @@ async def get_auth_errors(
         start_time = now - period_map[period]
 
         # --- 403/401 from the rollup (plus the raw tail it hasn't reached) ---
-        f = tq.TrafficFilters(start=start_time, statuses=[401, 403])
+        f = tq.TrafficFilters(start=start_time, statuses=[401, 403], include_internal=include_internal)
         watermark = await tq.rolled_until(db)
         by_status = await tq.aggregate(db, f, ["status"], watermark=watermark)
         for_status = {401: 0, 403: 0}
@@ -591,6 +604,7 @@ async def get_auth_errors(
                 and_(
                     TrafficLog.timestamp >= start_time,
                     TrafficLog.status.in_([401, 403]),
+                    *extra,
                 )
             )
             .order_by(TrafficLog.timestamp.desc())
@@ -621,6 +635,7 @@ async def get_auth_errors(
                 and_(
                     TrafficLog.timestamp >= start_time,
                     TrafficLog.status.in_([401, 403]),
+                    *extra,
                 )
             )
             .group_by(TrafficLog.client_ip)

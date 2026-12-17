@@ -1,7 +1,7 @@
 # 15 — LAN gateway: log NAT-loopback traffic as internal
 
 **Severity:** Medium
-**Status:** Not started (designed 2026-12-17)
+**Status:** Done (2026-12-17), with the limits listed under *What shipped*.
 **Answers:** "why is it logging my gateway 192.168.0.1?" / "can we exempt our own traffic?"
 
 ## TL;DR
@@ -82,3 +82,22 @@ Split DNS fixes the root cause for anything it covers. A UniFi local record
 they show their real IP (for example .13) and the router stops looping the traffic. Don't use
 `*.err403.com`: `send`, `rsend` (mail provider) and `telemetry` (Cloudflare-only) must still
 resolve publicly.
+
+## What shipped (2026-12-17)
+
+Built as designed: the setting is under Settings → Network, Lua skips gateway traffic in the WAF,
+rate limiting and agent detection, migration 0026 adds `internal` to both rollup tables, and the
+"Show internal traffic" switch (URL `include_internal=true`) is on Traffic, Analytics and the host
+report.
+
+**Limits:**
+- **Trends and the host report's lifetime section ignore the switch.** They read `analytics_daily`
+  and `analytics_geo`, a separate long-range rollup with no internal dimension, so gateway traffic
+  still counts there. Fixing that needs a migration on those tables.
+- **The system page's throughput chart always includes internal traffic**, because it shows the
+  load the proxy carried.
+- **Re-rolling:** the rollups are re-rolled one day at a time in the background when the saved
+  list first differs from the list they were built with. Until that finishes, rollup-based
+  figures can still count gateway traffic.
+- **First-run setup has no gateway step.** Setup is only the create-admin form, and a new install
+  has no traffic to suggest a gateway from.

@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { CreateKey, NewKeyAlert, type ApiKeyRow } from './create-api-key'
+import { IpAddress } from '@/components/ip-address'
 
 const STATUS_STYLE: Record<ApiKeyRow['status'], string> = {
   active: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/30',
@@ -148,7 +149,7 @@ export function ApiKeysSettings() {
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">
                     {when(key.last_used_at, 'Never')}
-                    {key.last_used_ip && <span className="block font-mono text-xs">{key.last_used_ip}</span>}
+                    {key.last_used_ip && <IpAddress ip={key.last_used_ip} className="flex" />}
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground sm:table-cell">
                     {key.expires_at ? format(new Date(key.expires_at), 'd MMM yyyy') : 'Never'}
