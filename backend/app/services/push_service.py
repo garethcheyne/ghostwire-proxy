@@ -41,6 +41,11 @@ from app.models.alert import PushSubscription
 
 logger = logging.getLogger(__name__)
 
+# How long the push service keeps trying to deliver a notification the device can't take yet
+# (asleep, offline). pywebpush's default is 0: delivered now or dropped, which loses alerts.
+URGENT_TTL_SECONDS = 6 * 3600  # an attack alert is stale after a few hours
+NORMAL_TTL_SECONDS = 24 * 3600
+
 
 class PushService:
     """Service for sending Web Push notifications."""
@@ -72,8 +77,13 @@ class PushService:
         result = await db.execute(query)
         return list(result.scalars().all())
 
-    async def _send_to_subscription(self, subscription: PushSubscription, payload: dict) -> bool:
-        """Send notification to a single subscription."""
+    async def _send_to_subscription(self, subscription: PushSubscription, payload: dict, urgent: bool = False) -> bool:
+        """Send notification to a single subscription.
+
+        urgent: the Web Push `Urgency: high` header, which tells the push service (Apple's for an
+        iPhone) to deliver at once even when the device is saving power. It can't make an iPhone
+        show the alert through a Focus mode: web apps can't send Time Sensitive notifications.
+        """
         if not self.webpush or not self.is_configured():
             return False
 
@@ -89,6 +99,8 @@ class PushService:
                 data=json.dumps(payload),
                 vapid_private_key=settings.vapid_private_key,
                 vapid_claims={"sub": settings.vapid_email},
+                ttl=URGENT_TTL_SECONDS if urgent else NORMAL_TTL_SECONDS,
+                headers={"Urgency": "high" if urgent else "normal"},
             )
             return True
 
@@ -112,6 +124,7 @@ class PushService:
         require_interaction: bool = False,
         db: AsyncSession | None = None,
         exclude_user_ids: set | None = None,
+        urgent: bool = False,
     ) -> dict:
         """
         Send notification to all subscribed users.
@@ -125,6 +138,7 @@ class PushService:
             require_interaction: Keep notification visible until user interacts
             db: Optional database session (creates one if not provided)
             exclude_user_ids: Users whose devices are skipped (they turned the type off)
+            urgent: Deliver at once (Web Push Urgency: high); for security alerts
 
         Returns:
             {"sent": N, "failed": N, "total": N}
@@ -163,7 +177,7 @@ class PushService:
             failed = 0
 
             for sub in subscriptions:
-                if await self._send_to_subscription(sub, payload):
+                if await self._send_to_subscription(sub, payload, urgent=urgent):
                     sent += 1
                 else:
                     failed += 1

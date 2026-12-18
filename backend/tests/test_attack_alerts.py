@@ -172,6 +172,7 @@ class TestSend:
             await attack_alerts.send({"alert": ("agent_detected", "high", "T", "B", "agent", {"url": "/x"}, False)})
         assert notify.await_args.kwargs["exclude_user_ids"] == {user_id}
         assert notify.await_args.kwargs["notification_type"] == "agent"
+        assert notify.await_args.kwargs["urgent"] is True
         assert dispatch.await_args.kwargs["skip_push"] is True
 
 
@@ -224,3 +225,35 @@ class TestStatus:
         await db_session.commit()
         status = await attack_alerts.attack_status(db_session)
         assert status["level"] == "suspected" and status["attack"] is None and status["agent_count"] == 1
+
+
+class TestUrgency:
+    """Security alerts go out as Urgency: high; nothing goes out with a 0 s lifetime (dropped if
+    the phone is asleep at that moment)."""
+
+    async def _sent_with(self, urgent):
+        from app.models.alert import PushSubscription as Sub
+        from app.services import push_service as ps
+
+        calls = []
+        svc = ps.PushService()
+        svc._webpush = lambda **kw: calls.append(kw)
+        sub = Sub(id="s1", user_id="u", endpoint="https://web.push.apple.com/x", p256dh_key="k", auth_key="a")
+        with (
+            patch.object(ps.settings, "vapid_public_key", "pub"),
+            patch.object(ps.settings, "vapid_private_key", "priv"),
+        ):
+            assert await svc._send_to_subscription(sub, {"title": "t"}, urgent=urgent) is True
+        return calls[0]
+
+    async def test_urgent(self):
+        from app.services.push_service import URGENT_TTL_SECONDS
+
+        kw = await self._sent_with(True)
+        assert kw["headers"] == {"Urgency": "high"}
+        assert kw["ttl"] == URGENT_TTL_SECONDS > 0
+
+    async def test_normal_still_kept_a_while(self):
+        kw = await self._sent_with(False)
+        assert kw["headers"] == {"Urgency": "normal"}
+        assert kw["ttl"] >= 3600

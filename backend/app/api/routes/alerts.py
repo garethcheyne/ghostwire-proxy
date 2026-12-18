@@ -351,6 +351,8 @@ async def send_test_push(
         notification_type="test",
         data={"test": True},
         db=db,
+        # Sent the way security alerts are, so the test shows how they arrive.
+        urgent=True,
     )
     return {"status": "sent", **result}
 

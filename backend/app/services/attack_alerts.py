@@ -110,6 +110,8 @@ async def _send(
             require_interaction=require_interaction,
             db=db,
             exclude_user_ids=opted_out,
+            # Security alerts: delivered at once, even to a phone saving power.
+            urgent=True,
         )
         try:
             await dispatch_alert(db, alert_type, severity, title, body, data=data, skip_push=True)
