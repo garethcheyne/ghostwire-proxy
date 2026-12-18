@@ -189,6 +189,8 @@ export default function ThreatsPage() {
         const res = await api.get('/api/waf/actors?limit=200')
         setActors(res.data)
         setActorsLoaded(true)
+        // Every block, ban and unblock here ends in this reload: the "Blocked" pills follow it.
+        queryClient.invalidateQueries({ queryKey: wafKeys.blockedIps() })
       }
       return true
     } catch (error) {

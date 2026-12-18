@@ -92,3 +92,18 @@ Line numbers are from before the enhancement 14 frontend changes, so re-grep for
   - the traffic top-client lists (each row is already a button);
   - headings that name the IP of the view you're on;
   - settings values (trusted IP chips, access lists) and form inputs.
+
+## Follow-up: blocked marker and phones (2026-12-18)
+
+- **Blocked IPs are marked wherever they appear.** `GET /api/waf/blocked-ips` (any signed-in user)
+  lists every IP blocked right now (expired temporary blocks left out). The UI fetches it once per
+  page (`useBlockedIpMap`, 60 s) and `IpAddress` shows a red **Blocked** or **FW banned** pill beside
+  the address, with the end time in its tooltip. A block, ban or unblock from the card or the Threats
+  page refreshes it.
+- **The card works on phones.** A hover card never opens on a touch screen. Where the device has no
+  hovering pointer (`useCanHover`), tapping an address opens the same card as a sheet from the bottom
+  of the screen, with the same block, firewall ban, unblock, label and traffic actions. Tested in an
+  emulated iPhone: the tap opens the sheet without triggering the row's own click, Block › 24 hours ›
+  confirm sends the block, and the page stays usable afterwards.
+- The Agent Detection table showed the country badge twice; the duplicate is gone, and its
+  history marker now reads "auto-banned" so it isn't confused with the live pill.

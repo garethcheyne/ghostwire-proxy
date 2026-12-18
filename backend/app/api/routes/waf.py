@@ -495,6 +495,47 @@ async def _why_not_blockable(db: AsyncSession, ip: str) -> tuple[bool, bool, str
     return gateway, trusted, None
 
 
+BLOCKED_LIST_CAP = 10_000
+
+
+@router.get("/blocked-ips")
+async def list_blocked_ips(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Every IP blocked right now, for the UI to mark blocked addresses wherever they appear.
+
+    One small list the browser fetches once and matches locally, instead of a status request per
+    row. Expired temporary blocks are left out: they no longer block anything.
+    """
+    now = datetime.now(UTC)
+    rows = (
+        await db.execute(
+            select(ThreatActor.ip_address, ThreatActor.current_status, ThreatActor.temp_block_until)
+            .where(ThreatActor.current_status.in_(["temp_blocked", "perm_blocked", "firewall_banned"]))
+            .limit(BLOCKED_LIST_CAP)
+        )
+    ).all()
+    blocked = []
+    for ip, current, until in rows:
+        if until is not None and until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        if current == "temp_blocked":
+            if until is not None and until <= now:
+                continue
+        else:
+            until = None
+        blocked.append(
+            {
+                "ip": ip,
+                "status": current,
+                "until": until.isoformat().replace("+00:00", "Z") if until else None,
+            }
+        )
+    return blocked
+
+
 @router.get("/actors/{ip}/status")
 async def get_threat_actor_status(
     ip: str,

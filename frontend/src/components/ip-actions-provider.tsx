@@ -90,6 +90,7 @@ export function IpActionsProvider({ children }: { children: React.ReactNode }) {
   const afterChange = useCallback(
     (ip: string) => {
       queryClient.invalidateQueries({ queryKey: wafKeys.actorStatus(ip) })
+      queryClient.invalidateQueries({ queryKey: wafKeys.blockedIps() })
       queryClient.invalidateQueries({ queryKey: wafKeys.stats() })
       queryClient.invalidateQueries({ queryKey: [...analyticsKeys.all, 'security'] })
       queryClient.invalidateQueries({ queryKey: trafficKeys.clientInfo(ip) })

@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
-import { IpAddress, CountryBadge } from '@/components/ip-address'
+import { IpAddress } from '@/components/ip-address'
 import { toastSuccess, toastError } from '@/lib/toast'
 import {
   useAgentDetectionStats,
@@ -343,7 +343,6 @@ function DetectionsTable() {
                     <div className="flex items-center gap-2">
                       <ChevronRight className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
                       <IpAddress ip={d.client_ip} countryCode={d.country_code} countryName={d.country_name} />
-                      {d.country_code && <CountryBadge code={d.country_code} name={d.country_name} />}
                     </div>
                   </td>
                   <td className="px-4 py-3">
@@ -354,7 +353,7 @@ function DetectionsTable() {
                           className="rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400"
                           title={`Auto-banned ${new Date(d.banned_at).toLocaleString()}`}
                         >
-                          banned
+                          auto-banned
                         </span>
                       )}
                     </div>

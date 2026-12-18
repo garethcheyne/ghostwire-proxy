@@ -182,3 +182,49 @@ async def test_autoban_never_bans_a_lan_gateway(db_session):
     # The same IP once it's no longer the gateway is banned.
     await lan_gateway.save(db_session, [])
     assert await agent_detection_service.maybe_autoban(db_session, PUBLIC) == "perm_block"
+
+
+class TestBlockedList:
+    """GET /api/waf/blocked-ips: what the UI marks as blocked wherever an IP appears."""
+
+    async def test_lists_only_what_blocks_now(self, client, auth_headers, db_session):
+        now = datetime.now(UTC)
+        db_session.add_all(
+            [
+                ThreatActor(ip_address="1.1.1.1", current_status="perm_blocked", first_seen=now, last_seen=now),
+                ThreatActor(ip_address="2.2.2.2", current_status="firewall_banned", first_seen=now, last_seen=now),
+                ThreatActor(
+                    ip_address="3.3.3.3",
+                    current_status="temp_blocked",
+                    temp_block_until=now + timedelta(hours=1),
+                    first_seen=now,
+                    last_seen=now,
+                ),
+                # An expired temporary block, and an actor only being watched.
+                ThreatActor(
+                    ip_address="4.4.4.4",
+                    current_status="temp_blocked",
+                    temp_block_until=now - timedelta(minutes=1),
+                    first_seen=now,
+                    last_seen=now,
+                ),
+                ThreatActor(ip_address="5.5.5.5", current_status="monitored", first_seen=now, last_seen=now),
+            ]
+        )
+        await db_session.commit()
+        r = await client.get("/api/waf/blocked-ips", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        rows = {row["ip"]: row for row in r.json()}
+        assert set(rows) == {"1.1.1.1", "2.2.2.2", "3.3.3.3"}
+        assert rows["1.1.1.1"] == {"ip": "1.1.1.1", "status": "perm_blocked", "until": None}
+        assert rows["2.2.2.2"]["status"] == "firewall_banned"
+        assert rows["3.3.3.3"]["status"] == "temp_blocked" and rows["3.3.3.3"]["until"].endswith("Z")
+
+    async def test_block_from_card_shows_in_list(self, client, auth_headers):
+        await client.post(f"/api/waf/actors/{PUBLIC}/block", headers=auth_headers, json={"minutes": 60})
+        r = await client.get("/api/waf/blocked-ips", headers=auth_headers)
+        assert [row["ip"] for row in r.json()] == [PUBLIC]
+
+    async def test_needs_login(self, client):
+        r = await client.get("/api/waf/blocked-ips")
+        assert r.status_code in (401, 403)

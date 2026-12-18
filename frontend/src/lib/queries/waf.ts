@@ -116,3 +116,30 @@ export function useIpBlockStatus(ip: string, enabled: boolean) {
     retry: false,
   })
 }
+
+/** A row of GET /api/waf/blocked-ips. */
+export interface BlockedIp {
+  ip: string
+  status: Extract<ActorStatus, 'temp_blocked' | 'perm_blocked' | 'firewall_banned'>
+  /** UTC ISO time a temporary block ends; null otherwise. */
+  until: string | null
+}
+
+/**
+ * Every IP blocked right now, as a lookup map. One shared, cached request for the whole page, so
+ * every address on screen can show whether it is blocked without a request per row.
+ */
+export function useBlockedIpMap() {
+  const { data } = useQuery({
+    queryKey: wafKeys.blockedIps(),
+    queryFn: async (): Promise<Record<string, BlockedIp>> => {
+      const response = await api.get<BlockedIp[]>('/api/waf/blocked-ips')
+      return Object.fromEntries(response.data.map((b) => [b.ip, b]))
+    },
+    staleTime: 60_000,
+    retry: false,
+  })
+  return data ?? EMPTY_BLOCKED
+}
+
+const EMPTY_BLOCKED: Record<string, BlockedIp> = {}

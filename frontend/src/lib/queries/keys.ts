@@ -59,6 +59,8 @@ export const wafKeys = {
     [...wafKeys.all, 'events', params] as const,
   /** GET /api/waf/actors/{ip}/status: shared by every IP hover card for that address. */
   actorStatus: (ip: string) => [...wafKeys.all, 'actor-status', ip] as const,
+  /** GET /api/waf/blocked-ips: every IP blocked now, matched by each IP on screen. */
+  blockedIps: () => [...wafKeys.all, 'blocked-ips'] as const,
 }
 
 export const analyticsKeys = {
