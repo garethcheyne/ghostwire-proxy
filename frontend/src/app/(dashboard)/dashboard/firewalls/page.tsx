@@ -346,10 +346,12 @@ export default function FirewallsPage() {
           ) : (
             connectors.map((connector) => (
               <div key={connector.id} className="rounded-xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                {/* Wraps: on a phone the test results and buttons drop below the name instead of
+                    squeezing it to a sliver. */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 flex-1 basis-56 min-w-0">
                     <div className={`shrink-0 h-3 w-3 rounded-full ${connector.enabled ? 'bg-green-500' : 'bg-slate-500'}`} />
-                    <div className="min-w-0">
+                    <div className="min-w-0 break-words">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-semibold">{connector.name}</h3>
                         <span className={`text-xs px-2 py-0.5 rounded-full ${typeColors[connector.connector_type] || 'bg-muted'}`}>
@@ -368,7 +370,7 @@ export default function FirewallsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-2 min-w-0">
                     {/* Connection test result */}
                     {testResults[connector.id] && (
                       <span className={`text-xs flex items-center gap-1 ${testResults[connector.id].success ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>

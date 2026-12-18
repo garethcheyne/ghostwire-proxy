@@ -89,11 +89,20 @@ export function AppShell({
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <AppHeader start={headerStart} actions={headerActions} userMenu={userMenu} />
           {banner}
-          <main className={cn("flex-1 overflow-y-auto bg-muted/30 p-3 sm:p-4 md:p-6", mainClassName)} style={mainStyle}>
+          <main
+            data-slot="app-main"
+            className={cn("flex-1 overflow-y-auto bg-muted/30 p-3 sm:p-4 md:p-6", mainClassName)}
+            style={mainStyle}
+          >
             {children}
-            {/* Clears the fixed bottom tab bar (and the home indicator below it) so the last
-                element on a page is never unreachable. */}
-            {tabs && <div aria-hidden className="h-[calc(64px+env(safe-area-inset-bottom))] md:hidden" />}
+            {/* Clears the floating bottom tab bar (64px, its gap above the home indicator or the
+                edge, and 12px of air) so the last element on a page is never unreachable. */}
+            {tabs && (
+              <div
+                aria-hidden
+                className="h-[calc(64px+max(0.75rem,env(safe-area-inset-bottom))+0.75rem)] md:hidden"
+              />
+            )}
           </main>
         </div>
 

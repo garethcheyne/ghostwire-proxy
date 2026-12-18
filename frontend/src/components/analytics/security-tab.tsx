@@ -410,7 +410,7 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
       </div>
 
       {/* Recent Threat Events */}
-      <div className="rounded-xl border border-border bg-card p-6">
+      <div className="rounded-xl border border-border bg-card p-4 sm:p-6">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5 text-muted-foreground" />
@@ -436,19 +436,19 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Time</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">IP</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Category</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Severity</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Host</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Request</th>
-                  <th className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Action</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Time</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">IP</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Category</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Severity</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Host</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Request</th>
+                  <th className="px-1.5 py-2 sm:px-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {recentEvents.map((event) => (
                   <tr key={event.id} className="hover:bg-muted/50">
-                    <td className="px-3 py-2 text-xs text-muted-foreground whitespace-nowrap">
+                    <td className="px-1.5 py-2 sm:px-3 text-xs text-muted-foreground md:whitespace-nowrap">
                       {new Date(event.timestamp).toLocaleString(undefined, {
                         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
                       })}
@@ -456,7 +456,7 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
                     <td className="px-3 py-2">
                       <IpAddress ip={event.client_ip} />
                     </td>
-                    <td className="px-3 py-2 hidden md:table-cell">
+                    <td className="px-1.5 py-2 sm:px-3 hidden md:table-cell">
                       <span className="text-xs px-1.5 py-0.5 rounded" style={{
                         backgroundColor: `${CATEGORY_COLORS[event.category] || '#6b7280'}15`,
                         color: CATEGORY_COLORS[event.category] || '#6b7280',
@@ -472,10 +472,10 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
                         {event.severity}
                       </span>
                     </td>
-                    <td className="px-3 py-2 hidden md:table-cell">
+                    <td className="px-1.5 py-2 sm:px-3 hidden md:table-cell">
                       <span className="text-xs px-1.5 py-0.5 rounded bg-cyan-500/10 text-brand">{event.host}</span>
                     </td>
-                    <td className="px-3 py-2 hidden md:table-cell">
+                    <td className="px-1.5 py-2 sm:px-3 hidden md:table-cell">
                       <code className="text-xs font-mono text-muted-foreground truncate max-w-[200px] block">
                         {event.request_method} {event.request_uri}
                       </code>

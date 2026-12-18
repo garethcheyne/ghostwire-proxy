@@ -28,6 +28,7 @@ import api from '@/lib/api'
 import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { useConfirm } from '@/components/confirm-dialog'
 import { IpAddress, CountryBadge } from '@/components/ip-address'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 interface HoneypotTrap {
   id: string
@@ -93,6 +94,8 @@ interface HoneypotTabsProps {
 }
 
 export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProps) {
+  // Phones get the hit log as a list of cards instead of a table that scrolls sideways.
+  const isMobile = useIsMobile()
   const confirm = useConfirm()
   const [stats, setStats] = useState<HoneypotStats | null>(null)
   const [traps, setTraps] = useState<HoneypotTrap[]>([])
@@ -464,6 +467,30 @@ export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProp
           <div className="text-center py-12 sm:py-20 text-muted-foreground">
             <Eye className="h-10 w-10 sm:h-12 sm:w-12 mx-auto mb-3 sm:mb-4 opacity-30" />
             <p>No honeypot hits recorded</p>
+          </div>
+        ) : isMobile ? (
+          <div className="bg-card border rounded-lg divide-y divide-border">
+            {hits.map(hit => (
+              <div key={hit.id} className="space-y-1.5 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <IpAddress ip={hit.client_ip} countryCode={hit.country_code} countryName={hit.country_name} />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className={`text-xs px-1.5 py-0.5 rounded-full ${hit.action_taken === 'blocked' ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-slate-500/10 text-muted-foreground'}`}>
+                      {hit.action_taken}
+                    </span>
+                    <Button variant="ghost" size="icon-sm" onClick={() => onInvestigateIp(hit.client_ip)} title="Investigate" aria-label={`Investigate ${hit.client_ip}`}>
+                      <Eye />
+                    </Button>
+                  </div>
+                </div>
+                <code className="block text-xs bg-muted px-1.5 py-0.5 rounded break-all">
+                  {hit.request_method ? `${hit.request_method} ` : ''}{hit.trap_path}
+                </code>
+                <p className="text-xs text-muted-foreground">{formatDate(hit.timestamp)}</p>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="bg-card border rounded-lg overflow-hidden">

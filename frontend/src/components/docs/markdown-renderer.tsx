@@ -47,10 +47,15 @@ export function MarkdownRenderer({ html, className }: MarkdownRendererProps) {
           'prose-strong:text-foreground',
           'prose-code:text-brand prose-code:bg-muted prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-sm prose-code:font-mono',
           'prose-pre:bg-muted prose-pre:text-foreground prose-pre:border prose-pre:border-border prose-pre:rounded-lg',
+          // Phones: code blocks wrap (indentation kept) instead of scrolling sideways.
+          'max-md:prose-pre:whitespace-pre-wrap max-md:prose-pre:wrap-anywhere max-md:[&_pre_code]:whitespace-pre-wrap',
           'prose-img:rounded-lg prose-img:border prose-img:border-border prose-img:shadow-lg prose-img:cursor-pointer',
           'prose-table:text-sm',
           'prose-th:border prose-th:border-border prose-th:bg-muted/50 prose-th:px-3 prose-th:py-2 prose-th:text-left prose-th:font-medium',
           'prose-td:border prose-td:border-border prose-td:px-3 prose-td:py-2',
+          // Long tokens (upstream_server_recovered) may break so a table fits a phone; on a
+          // wide screen nothing needs to break, so nothing does.
+          'prose-td:wrap-anywhere prose-th:wrap-anywhere max-md:prose-td:px-2 max-md:prose-th:px-2',
           'prose-blockquote:border-l-4 prose-blockquote:border-border prose-blockquote:text-muted-foreground',
           'prose-li:text-muted-foreground',
           'prose-hr:border-border',

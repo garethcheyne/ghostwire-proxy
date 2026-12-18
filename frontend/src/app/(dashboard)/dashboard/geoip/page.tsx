@@ -444,7 +444,7 @@ export default function GeoIPPage() {
               type="text"
               value={lookupIp}
               onChange={(e) => setLookupIp(e.target.value)}
-              className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary font-mono"
+              className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary font-mono"
               placeholder="Enter IP address (e.g., 8.8.8.8)"
             />
             <Button

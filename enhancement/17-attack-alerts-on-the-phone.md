@@ -77,3 +77,21 @@ Results:
 
 Also fixed: the Agent Detection table had a React key warning (the rows of each detection were
 in an unkeyed fragment).
+
+## Follow-up: no sideways movement on a phone, and the glass tab bar (2026-12-18)
+
+A stricter second audit at 375 px and 430 px covered every route and tab, plus the dialogs, menus,
+selects, IP sheets and expanded rows. It ended with nothing that moves sideways, anywhere.
+
+- **Data tables:** every one becomes a list of cards on phones, with a label and value per field
+  and the actions at the bottom (`data-table.tsx`).
+- **Honeypot hit logs:** also cards on phones.
+- **Threats tables at 1280 px:** they no longer scroll sideways.
+- **IP chips:** they wrap instead of printing over the next column.
+- **Dialogs:** they scroll inside instead of running off the screen.
+- **Safety net:** the dashboard layout sets `max-md:overflow-x-hidden` on the page area, so a
+  future mistake can't make a page pan sideways.
+
+The phone tab bar is now the suite's floating glass bar (registry `app-shell`, suite commit
+ba3c0c6). It folds to icons while the page scrolls down. Threats shows a count of the IPs
+attacking right now.

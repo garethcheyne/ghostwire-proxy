@@ -339,12 +339,12 @@ export default function GeoHeatmap({
         {data.slice(0, 12).map((item) => (
           <div
             key={item.country_code}
-            className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2"
+            className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2"
           >
             <span className="text-lg"><CountryBadge code={item.country_code} name={item.country_name} /></span>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium truncate">{item.country_name}</p>
-              <p className="text-xs text-brand">{item.count.toLocaleString()} requests</p>
+              <p className="text-xs text-brand truncate">{item.count.toLocaleString()} requests</p>
             </div>
           </div>
         ))}
@@ -357,12 +357,12 @@ export default function GeoHeatmap({
             {threatData.slice(0, 12).map((item) => (
               <div
                 key={item.country_code}
-                className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2"
+                className="flex min-w-0 items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2"
               >
                 <span className="text-lg"><CountryBadge code={item.country_code} name={item.country_name} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium truncate">{item.country_name}</p>
-                  <p className="text-xs text-red-600 dark:text-red-400">{item.count.toLocaleString()} threats</p>
+                  <p className="text-xs text-red-600 dark:text-red-400 truncate">{item.count.toLocaleString()} threats</p>
                 </div>
               </div>
             ))}

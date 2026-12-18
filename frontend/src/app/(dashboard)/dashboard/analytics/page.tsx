@@ -327,7 +327,7 @@ export default function AnalyticsPage() {
 
           {/* Tabbed Content */}
           <Tabs defaultValue="overview" className="space-y-6">
-            <TabsList className="w-full justify-start gap-1 overflow-x-auto sm:w-fit">
+            <TabsList className="w-full justify-start gap-1 max-sm:flex-wrap sm:w-fit">
               <TabsTrigger value="overview" className="shrink-0 gap-1.5">
                 <BarChart3 className="h-4 w-4" />
                 <span>Overview</span>

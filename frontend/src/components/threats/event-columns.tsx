@@ -50,12 +50,12 @@ export function createEventColumns(actions: {
   onDelete: (id: string) => void
   onInvestigate?: (ip: string) => void
 }): ColumnDef<DataTableFeatures, ThreatEvent>[] {
-  // Phones show the key columns only (meta.className hides the rest below md).
+  // The table drops low-value columns below md (meta.className); phones get a card per row instead.
   return [
     {
       accessorKey: 'timestamp',
       // Cells are nowrap by default; on phones the date and time may stack.
-      meta: { className: 'max-md:whitespace-normal' },
+      meta: { className: 'max-md:whitespace-normal', label: 'Time' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -77,6 +77,7 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'client_ip',
+      meta: { mobile: 'title' },
       header: 'IP Address',
       cell: ({ row }) => (
         <IpAddress ip={row.getValue('client_ip')} className="max-md:flex-wrap" />
@@ -91,7 +92,7 @@ export function createEventColumns(actions: {
         const host = row.getValue('host') as string | null
         if (!host) return <span className="text-xs text-muted-foreground">—</span>
         return (
-          <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20 max-w-40 truncate">
+          <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20 max-w-full md:max-w-32 2xl:max-w-40 truncate">
             <Globe className="h-3 w-3 shrink-0" />
             <span className="truncate">{host}</span>
           </span>
@@ -114,6 +115,7 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'severity',
+      meta: { label: 'Severity' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -152,7 +154,9 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'rule_name',
-      meta: { className: 'hidden md:table-cell' },
+      // Its own column only on very wide screens; below that it sits under the request, so the
+      // table fits beside the sidebar without scrolling sideways.
+      meta: { className: 'hidden 2xl:table-cell' },
       header: 'Rule',
       cell: ({ row }) => {
         const rule = row.getValue('rule_name') as string | null
@@ -183,11 +187,23 @@ export function createEventColumns(actions: {
       cell: ({ row }) => {
         const method = row.original.request_method
         const uri = row.getValue('request_uri') as string | null
-        if (!uri) return <span className="text-xs text-muted-foreground">—</span>
+        const rule = row.original.rule_name
         return (
-          <code className="text-xs text-muted-foreground max-w-56 truncate block" title={`${method} ${uri}`}>
-            <span className="text-foreground/70 font-medium">{method}</span> {uri}
-          </code>
+          <>
+            {uri ? (
+              <code className="text-xs text-muted-foreground max-w-56 truncate block" title={`${method} ${uri}`}>
+                <span className="text-foreground/70 font-medium">{method}</span> {uri}
+              </code>
+            ) : (
+              <span className="text-xs text-muted-foreground">—</span>
+            )}
+            {/* The rule, where its own column is hidden (md to 2xl; phone cards list it already). */}
+            {rule && (
+              <span className="hidden md:block 2xl:hidden text-[11px] text-muted-foreground max-w-56 truncate" title={rule}>
+                {rule}
+              </span>
+            )}
+          </>
         )
       },
     },
@@ -200,7 +216,7 @@ export function createEventColumns(actions: {
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 text-muted-foreground hover:text-blue-500"
+              className="size-8 md:size-7 text-muted-foreground hover:text-blue-500"
               onClick={() => actions.onInvestigate!(row.original.client_ip)}
               title="Investigate IP"
             >
@@ -210,7 +226,7 @@ export function createEventColumns(actions: {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-red-500"
+            className="size-8 md:size-7 text-muted-foreground hover:text-red-500"
             onClick={() => actions.onBlock(row.original.client_ip)}
             title="Block IP"
           >
@@ -219,7 +235,7 @@ export function createEventColumns(actions: {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-red-500"
+            className="size-8 md:size-7 text-muted-foreground hover:text-red-500"
             onClick={() => actions.onDelete(row.original.id)}
             title="Delete event"
           >

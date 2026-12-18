@@ -227,17 +227,17 @@ export default function CertificatesPage() {
 
             return (
               <div key={cert.id} className="rounded-xl border border-border bg-card p-4">
-                <div className="flex items-start justify-between mb-3">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     {cert.status === 'valid' ? (
-                      <CheckCircle className={`h-5 w-5 ${statusColor}`} />
+                      <CheckCircle className={`h-5 w-5 shrink-0 ${statusColor}`} />
                     ) : cert.status === 'error' ? (
-                      <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                      <AlertTriangle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
                     ) : (
-                      <Clock className="h-5 w-5 text-yellow-700 dark:text-yellow-400" />
+                      <Clock className="h-5 w-5 shrink-0 text-yellow-700 dark:text-yellow-400" />
                     )}
-                    <div>
-                      <h3 className="font-semibold" data-private="domain">{cert.name}</h3>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold wrap-anywhere" data-private="domain">{cert.name}</h3>
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full ${
                           cert.is_letsencrypt
@@ -353,7 +353,7 @@ export default function CertificatesPage() {
                             handleAddLeDomain()
                           }
                         }}
-                        className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                        className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                         placeholder="example.com"
                       />
                       <Button
@@ -433,7 +433,7 @@ export default function CertificatesPage() {
                             handleAddUploadDomain()
                           }
                         }}
-                        className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                        className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                         placeholder="example.com"
                       />
                       <Button

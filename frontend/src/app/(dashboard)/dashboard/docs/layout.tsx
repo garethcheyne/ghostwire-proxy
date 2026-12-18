@@ -25,7 +25,7 @@ export default function DocsLayout({
       <div className="flex-1 overflow-y-auto">
         {/* Narrower gutters on a phone, and bottom padding so the last
             paragraph clears the fixed tab bar. */}
-        <div className="max-w-4xl px-4 py-6 sm:px-6 sm:py-8 pb-[calc(64px+env(safe-area-inset-bottom)+1.5rem)] md:pb-8">
+        <div className="max-w-4xl px-4 py-6 sm:px-6 sm:py-8 pb-[calc(64px+max(0.75rem,env(safe-area-inset-bottom))+2.25rem)] md:pb-8">
           {children}
         </div>
       </div>

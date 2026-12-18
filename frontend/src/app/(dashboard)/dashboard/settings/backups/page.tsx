@@ -367,44 +367,44 @@ export default function BackupsPage() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-border bg-muted/50">
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Status
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <span className="max-sm:sr-only">Status</span>
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Backup
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Size
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Type
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Includes
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Date
                 </th>
-                <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Actions
+                <th className="px-2 py-3 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <span className="max-sm:sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {backups.map((backup) => (
                 <tr key={backup.id} className="hover:bg-muted/50">
-                  <td className="px-4 py-3">
+                  <td className="px-2 py-3 sm:px-4">
                     {getStatusIcon(backup.status)}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-2 py-3 sm:px-4">
                     <span className="font-mono text-sm break-all">{backup.filename}</span>
                     {/* Phones: the date sits under the file name (its own column is hidden below md). */}
                     <div className="text-xs text-muted-foreground md:hidden">{formatDate(backup.created_at)}</div>
                   </td>
-                  <td className="px-4 py-3 text-sm hidden md:table-cell">
+                  <td className="px-2 py-3 sm:px-4 text-sm hidden md:table-cell">
                     {formatBytes(backup.file_size)}
                   </td>
-                  <td className="px-4 py-3 hidden md:table-cell">
+                  <td className="px-2 py-3 sm:px-4 hidden md:table-cell">
                     <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${
                       backup.backup_type === 'scheduled'
                         ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
@@ -415,7 +415,7 @@ export default function BackupsPage() {
                       {backup.backup_type}
                     </span>
                   </td>
-                  <td className="px-4 py-3 hidden md:table-cell">
+                  <td className="px-2 py-3 sm:px-4 hidden md:table-cell">
                     <div className="flex items-center gap-1">
                       {backup.includes_database && (
                         <span title="Database" className="p-1 rounded bg-muted">
@@ -439,10 +439,10 @@ export default function BackupsPage() {
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-sm text-muted-foreground hidden md:table-cell">
+                  <td className="px-2 py-3 sm:px-4 text-sm text-muted-foreground hidden md:table-cell">
                     {formatDate(backup.created_at)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-2 py-3 sm:px-4 text-right">
                     <div className="flex items-center justify-end gap-1">
                       {backup.status === 'completed' && (
                         <>

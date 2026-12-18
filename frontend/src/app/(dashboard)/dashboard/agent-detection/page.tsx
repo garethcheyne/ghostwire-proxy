@@ -390,7 +390,7 @@ function DetectionsTable() {
                   <td className="hidden px-4 py-3 md:table-cell">
                     <SignalChips reasons={d.reasons} />
                   </td>
-                  <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">{d.host ?? '—'}</td>
+                  <td className="hidden px-4 py-3 text-muted-foreground wrap-anywhere md:table-cell">{d.host ?? '—'}</td>
                   <td className="hidden px-4 py-3 md:table-cell">
                     <EngagedLabel applied={d.active_deception_applied} />
                   </td>

@@ -123,7 +123,9 @@ export default function AboutPage() {
           height={56}
           className="h-14 w-14 object-contain"
         />
-        <div className="min-w-0 flex-1">
+        {/* basis-48: when the row is too narrow the version pill wraps below instead of
+            squeezing the name to a letter's width. */}
+        <div className="min-w-0 flex-1 basis-48">
           <h2 className="text-xl font-bold text-brand-gradient">
             Ghostwire Proxy
           </h2>

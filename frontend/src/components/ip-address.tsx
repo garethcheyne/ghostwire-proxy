@@ -154,7 +154,10 @@ export function IpAddress({ ip, countryCode, countryName, className, isInternal 
 
   const trigger = (
     <button
-      className={`inline-flex items-center gap-1.5 font-mono text-xs font-semibold hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${className || ''}`}
+      // flex-wrap + max-w-full: in a narrow row the badges wrap above the address instead of
+      // spilling over whatever sits beside it; a long IPv6 address breaks rather than overflows.
+      // whitespace-normal: table cells are nowrap, which would stop any of that.
+      className={`inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 whitespace-normal text-left font-mono text-xs font-semibold hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${className || ''}`}
       onClick={(e) => {
         // Rows around this are often clickable; without this the row's own
         // handler fires too and opens a second dialog behind ours.
@@ -166,7 +169,7 @@ export function IpAddress({ ip, countryCode, countryName, className, isInternal 
     >
       {gateway ? (
         <span
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium shrink-0 bg-muted text-muted-foreground"
+          className="inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-left font-sans text-[10px] font-medium bg-muted text-muted-foreground"
           title="Your router, standing in for devices on your own network"
         >
           <Router className="h-3 w-3" />
@@ -177,7 +180,7 @@ export function IpAddress({ ip, countryCode, countryName, className, isInternal 
       )}
       {known && (
         <span
-          className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
+          className={`inline-flex max-w-full items-center rounded px-1.5 py-0.5 text-left text-[10px] font-medium ${
             known.trusted
               ? 'bg-green-500/10 text-green-600 dark:text-green-400'
               : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
@@ -187,7 +190,7 @@ export function IpAddress({ ip, countryCode, countryName, className, isInternal 
           {known.label}
         </span>
       )}
-      <span data-private="ip">{ip}</span>
+      <span data-private="ip" className="min-w-0 wrap-break-word">{ip}</span>
       {blocked && <BlockedPill blocked={blocked} />}
     </button>
   )

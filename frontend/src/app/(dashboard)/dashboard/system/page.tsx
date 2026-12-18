@@ -505,7 +505,7 @@ export default function SystemMonitorPage() {
 
       {/* Containers Table */}
       {status && status.containers.length > 0 && (
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-xl border border-border bg-card p-4 sm:p-6">
           <div className="flex items-center gap-2 mb-4">
             <Container className="h-5 w-5 text-muted-foreground" />
             <h3 className="font-semibold">Docker Containers</h3>
@@ -514,22 +514,22 @@ export default function SystemMonitorPage() {
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="px-2 py-2 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Container
                   </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="px-2 py-2 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden sm:table-cell">
                     Status
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     CPU
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Memory
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                  <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                     Network I/O
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                  <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                     Uptime
                   </th>
                 </tr>
@@ -537,10 +537,15 @@ export default function SystemMonitorPage() {
               <tbody className="divide-y divide-border">
                 {status.containers.map((container) => (
                   <tr key={container.name} className="hover:bg-muted/50">
-                    <td className="px-4 py-3">
+                    <td className="px-2 py-3 sm:px-4">
                       <div className="flex flex-wrap items-center gap-x-2">
-                        <Container className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        <span className="font-medium">{container.name}</span>
+                        <Container className="h-4 w-4 shrink-0 text-muted-foreground max-sm:hidden" />
+                        {/* Phones: the status column is hidden, so a dot beside the name says it. */}
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full sm:hidden ${container.status === 'running' ? 'bg-green-500' : 'bg-red-500'}`}
+                          title={container.status}
+                        />
+                        <span className="min-w-0 font-medium break-all">{container.name}</span>
                         {container.id && (
                           <span className="text-xs text-muted-foreground font-mono">
                             {container.id}
@@ -548,7 +553,7 @@ export default function SystemMonitorPage() {
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2 py-3 sm:px-4 hidden sm:table-cell">
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
                         container.status === 'running'
                           ? 'bg-green-500/10 text-green-600 dark:text-green-400'
@@ -562,7 +567,7 @@ export default function SystemMonitorPage() {
                         {container.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-2 py-3 sm:px-4 text-right">
                       {container.cpu_percent !== undefined ? (
                         <span className={`font-mono ${getPercentColor(container.cpu_percent)}`}>
                           {container.cpu_percent.toFixed(1)}%
@@ -571,12 +576,12 @@ export default function SystemMonitorPage() {
                         <span className="text-muted-foreground">-</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-2 py-3 sm:px-4 text-right">
                       {container.memory_used !== undefined ? (
                         <div>
                           <span className="font-mono">{formatBytes(container.memory_used)}</span>
                           {container.memory_limit && container.memory_limit > 0 && (
-                            <span className="text-xs text-muted-foreground ml-1">
+                            <span className="text-xs text-muted-foreground ml-1 max-sm:hidden">
                               / {formatBytes(container.memory_limit)}
                             </span>
                           )}
@@ -585,7 +590,7 @@ export default function SystemMonitorPage() {
                         <span className="text-muted-foreground">-</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right hidden md:table-cell">
+                    <td className="px-2 py-3 sm:px-4 text-right hidden md:table-cell">
                       {container.network_rx_bytes !== undefined ? (
                         <div className="text-xs font-mono">
                           <span className="text-green-600 dark:text-green-400">{formatBytes(container.network_rx_bytes)}</span>
@@ -596,7 +601,7 @@ export default function SystemMonitorPage() {
                         <span className="text-muted-foreground">-</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right hidden md:table-cell">
+                    <td className="px-2 py-3 sm:px-4 text-right hidden md:table-cell">
                       {container.uptime ? (
                         <span className="text-sm text-muted-foreground">{container.uptime}</span>
                       ) : (

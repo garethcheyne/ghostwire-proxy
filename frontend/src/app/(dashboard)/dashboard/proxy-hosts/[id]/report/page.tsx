@@ -124,7 +124,7 @@ function Stat({
     <StatCard
       title={label}
       value={
-        <span className="flex items-baseline gap-2">
+        <span className="flex flex-wrap items-baseline gap-x-2">
           {value}
           {change !== null && change !== undefined && (
             <span
@@ -169,17 +169,20 @@ function Table({
   rows,
   align = [],
   empty = 'No data for this period.',
+  phoneHidden = [],
 }: {
   headers: string[]
   rows: React.ReactNode[][]
   align?: ('left' | 'right')[]
   empty?: string
+  /** Column indexes left out below sm, so a wide table fits a phone. */
+  phoneHidden?: number[]
 }) {
   if (!rows.length) {
     return <p className="text-sm text-muted-foreground">{empty}</p>
   }
   return (
-    <div className="overflow-x-auto -mx-1">
+    <div className="overflow-x-auto sm:-mx-1">
       <table className="w-full text-sm sm:min-w-[380px]">
         <thead>
           <tr className="border-b border-border">
@@ -188,7 +191,7 @@ function Table({
                 key={h}
                 className={`py-2 px-1 text-xs uppercase tracking-wide text-muted-foreground font-medium ${
                   align[i] === 'right' ? 'text-right' : 'text-left'
-                }`}
+                } ${phoneHidden.includes(i) ? 'max-sm:hidden' : ''}`}
               >
                 {h}
               </th>
@@ -203,7 +206,7 @@ function Table({
                   key={j}
                   className={`py-1.5 px-1 ${align[j] === 'right' ? 'text-right tabular-nums' : ''} ${
                     j === 0 ? 'max-sm:wrap-anywhere' : ''
-                  }`}
+                  } ${phoneHidden.includes(j) ? 'max-sm:hidden' : ''}`}
                 >
                   {c}
                 </td>
@@ -519,6 +522,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
           <Table
             headers={['Node', 'Share', 'Requests', 'Errors', 'p50 / p95', 'Failover in / out']}
             align={['left', 'right', 'right', 'right', 'right', 'right']}
+            phoneHidden={[2, 5]}
             rows={(report.nodes?.nodes || [])
               .filter((n: any) => n.node)
               .map((n: any) => [

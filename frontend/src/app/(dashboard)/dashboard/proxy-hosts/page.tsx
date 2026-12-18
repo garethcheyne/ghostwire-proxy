@@ -729,7 +729,7 @@ export default function ProxyHostsPage() {
                           href={`${host.ssl_enabled ? 'https' : 'http'}://${host.domain_names[0]}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-semibold text-sm sm:text-base hover:text-primary transition-colors"
+                          className="min-w-0 wrap-anywhere font-semibold text-sm sm:text-base hover:text-primary transition-colors"
                           data-private="domain"
                         >
                           {host.domain_names[0]}
@@ -762,12 +762,14 @@ export default function ProxyHostsPage() {
                     </div>
                   </div>
 
-                  {/* Quick actions */}
+                  {/* Quick actions. Phones keep only the menu: Reload and Enable/Disable are in it
+                      too (and the switch), and the domain needs the room. */}
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
                       variant="ghost"
                       size="icon"
                       type="button"
+                      className="max-sm:hidden"
                       onClick={() => handleReload(host)}
                       disabled={reloadingHost === host.id || !host.enabled}
                       title="Reload config"
@@ -780,7 +782,7 @@ export default function ProxyHostsPage() {
                       size="icon"
                       type="button"
                       onClick={() => handleToggleEnabled(host)}
-                      className={host.enabled ? '' : 'text-green-600 hover:text-green-600 dark:text-green-400'}
+                      className={`max-sm:hidden ${host.enabled ? '' : 'text-green-600 hover:text-green-600 dark:text-green-400'}`}
                       title={host.enabled ? 'Disable host' : 'Enable host'}
                       aria-label={host.enabled ? 'Disable host' : 'Enable host'}
                     >
@@ -1001,7 +1003,7 @@ export default function ProxyHostsPage() {
                             handleAddDomain()
                           }
                         }}
-                        className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                        className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                         placeholder="example.com"
                       />
                       <Button
@@ -1127,7 +1129,7 @@ export default function ProxyHostsPage() {
                               type="email"
                               value={leEmail}
                               onChange={(e) => setLeEmail(e.target.value)}
-                              className="flex-1 px-4 py-2 rounded-lg border border-input bg-background"
+                              className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background"
                               placeholder="admin@example.com"
                               required
                             />

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Modal, ModalBody } from '@/components/ui/modal'
 import { usePageData } from '@/lib/use-page-data'
 import { toastSuccess, toastError } from '@/lib/toast'
@@ -404,30 +404,30 @@ export default function DnsPage() {
                     <table className="w-full">
                       <thead>
                         <tr className="border-b border-border">
-                          <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                          <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                             Type
                           </th>
-                          <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                          <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                             Name
                           </th>
-                          <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                          <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                             Content
                           </th>
-                          <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                          <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                             Proxy
                           </th>
-                          <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
+                          <th className="px-2 py-3 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                             Linked
                           </th>
-                          <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                            Actions
+                          <th className="px-2 py-3 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                            <span className="max-md:sr-only">Actions</span>
                           </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
                         {records.map((record) => (
                           <tr key={record.id} className="hover:bg-muted/50">
-                            <td className="px-4 py-3 hidden md:table-cell">
+                            <td className="px-2 py-3 sm:px-4 hidden md:table-cell">
                               <span
                                 className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${getRecordTypeColor(
                                   record.type
@@ -436,21 +436,34 @@ export default function DnsPage() {
                                 {record.type}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-sm font-mono max-md:break-all" data-private="domain">
-                              {record.name}
+                            <td className="px-2 py-3 sm:px-4 text-sm font-mono wrap-break-word" data-private="domain">
+                              {/* A line may break after any dot, so a long name wraps between its labels. */}
+                              {record.name.split('.').map((label, i, all) => (
+                                <Fragment key={i}>
+                                  {label}
+                                  {i < all.length - 1 && <>.<wbr /></>}
+                                </Fragment>
+                              ))}
+                              {/* Phones: the type and content sit under the name (their columns are hidden). */}
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground md:hidden">
+                                <span className={`inline-flex px-2 py-0.5 rounded font-sans font-medium ${getRecordTypeColor(record.type)}`}>
+                                  {record.type}
+                                </span>
+                                <span className="min-w-0 break-all" data-private="address">{record.content}</span>
+                              </div>
                             </td>
-                            <td className="px-4 py-3 text-sm font-mono max-w-xs truncate" data-private="address">
-                              {/* Table cells ignore max-width, so phones cap the content's own width. */}
-                              <div className="max-md:max-w-[8rem] max-md:truncate" title={record.content}>
+                            <td className="px-2 py-3 sm:px-4 text-sm font-mono hidden md:table-cell" data-private="address">
+                              {/* Table cells ignore max-width, so the content caps its own width. */}
+                              <div className="max-w-48 truncate 2xl:max-w-xs" title={record.content}>
                                 {record.content}
                               </div>
                             </td>
-                            <td className="px-4 py-3 hidden md:table-cell">
+                            <td className="px-2 py-3 sm:px-4 hidden md:table-cell">
                               <span title={record.proxied ? "Proxied" : "DNS Only"}>
                                 <Cloud className={`h-4 w-4 ${record.proxied ? 'text-orange-700 dark:text-orange-400' : 'text-muted-foreground'}`} />
                               </span>
                             </td>
-                            <td className="px-4 py-3 hidden md:table-cell">
+                            <td className="px-2 py-3 sm:px-4 hidden md:table-cell">
                               {record.linked_proxy_host_id ? (
                                 <span title="Linked to proxy host">
                                   <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400" />
@@ -459,7 +472,7 @@ export default function DnsPage() {
                                 <span className="text-muted-foreground">-</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-2 py-3 sm:px-4 text-right">
                               <div className="flex items-center justify-end gap-1">
                                 <Button
                                   variant="ghost"
@@ -597,13 +610,13 @@ export default function DnsPage() {
         srTitle="Dns — Record"
       >
         <ModalBody className="p-0">
-            <div className="border-b border-border p-6">
+            <div className="border-b border-border p-4 sm:p-6">
               <h2 className="text-xl font-semibold">
                 {editingRecord ? 'Edit DNS Record' : 'Add DNS Record'}
               </h2>
             </div>
 
-            <form onSubmit={handleSubmitRecord} className="p-6 space-y-4">
+            <form onSubmit={handleSubmitRecord} className="p-4 sm:p-6 space-y-4">
               <div>
                 <label className="block text-sm font-medium mb-2">Type</label>
                 <select
@@ -626,11 +639,11 @@ export default function DnsPage() {
                     type="text"
                     value={recordName}
                     onChange={(e) => setRecordName(e.target.value)}
-                    className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                    className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                     placeholder="subdomain"
                     required
                   />
-                  <span className="text-muted-foreground">.{selectedZone?.domain}</span>
+                  <span className="min-w-0 max-w-[50%] break-all text-muted-foreground">.{selectedZone?.domain}</span>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Use @ for the root domain
@@ -677,8 +690,8 @@ export default function DnsPage() {
               </div>
 
               {(recordType === 'A' || recordType === 'AAAA' || recordType === 'CNAME') && (
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
                     <p className="font-medium">Proxy through Cloudflare</p>
                     <p className="text-sm text-muted-foreground">
                       Enable Cloudflare's CDN and protection

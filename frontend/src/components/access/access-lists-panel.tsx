@@ -441,7 +441,7 @@ export function AccessListsPanel({ embedded = false }: { embedded?: boolean }) {
                     type="text"
                     value={newEntryIp}
                     onChange={(e) => setNewEntryIp(e.target.value)}
-                    className="flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                    className="min-w-0 flex-1 px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                     placeholder="192.168.1.0/24 or single IP"
                   />
                   <select

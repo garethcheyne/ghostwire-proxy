@@ -105,7 +105,7 @@ export function TrafficTab({
       </div>
 
       {/* Top Hosts Table */}
-      <div className="rounded-xl border border-border bg-card p-6">
+      <div className="rounded-xl border border-border bg-card p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-4">
           <Server className="h-5 w-5 text-muted-foreground" />
           <h3 className="font-semibold">Top Hosts</h3>
@@ -114,12 +114,12 @@ export function TrafficTab({
           <table className="w-full">
             <thead>
               <tr className="border-b border-border">
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Host</th>
-                <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Requests</th>
-                <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Visitors</th>
-                <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Bandwidth</th>
-                <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Avg Response</th>
-                <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Error Rate</th>
+                <th className="px-2 py-2 sm:px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Host</th>
+                <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Requests</th>
+                <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Visitors</th>
+                <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Bandwidth</th>
+                <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Avg Response</th>
+                <th className="px-2 py-2 sm:px-4 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Error Rate</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -129,29 +129,29 @@ export function TrafficTab({
                   onClick={onSelectHost ? () => onSelectHost(host.host_id) : undefined}
                   className={`hover:bg-muted/50 ${onSelectHost ? 'cursor-pointer' : ''}`}
                 >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <div className="h-3 w-3 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
+                  <td className="px-2 py-3 sm:px-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
                       {onSelectHost ? (
                         <Button
                           type="button"
                           variant="link"
                           onClick={(e) => { e.stopPropagation(); onSelectHost(host.host_id) }}
-                          className="h-auto p-0 font-medium text-foreground"
+                          className="h-auto min-w-0 shrink p-0 text-left font-medium whitespace-normal wrap-anywhere text-foreground"
                           data-private="domain"
                         >
                           {host.host_name}
                         </Button>
                       ) : (
-                        <span className="font-medium" data-private="domain">{host.host_name}</span>
+                        <span className="min-w-0 font-medium wrap-anywhere" data-private="domain">{host.host_name}</span>
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-right font-mono">{formatNumber(host.requests)}</td>
-                  <td className="px-4 py-3 text-right font-mono hidden md:table-cell">{formatNumber(host.unique_visitors)}</td>
-                  <td className="px-4 py-3 text-right font-mono hidden md:table-cell">{formatBytes(host.bytes_sent)}</td>
-                  <td className="px-4 py-3 text-right font-mono hidden md:table-cell">{formatResponseTime(host.avg_response_time)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-2 py-3 sm:px-4 text-right font-mono">{formatNumber(host.requests)}</td>
+                  <td className="px-2 py-3 sm:px-4 text-right font-mono hidden md:table-cell">{formatNumber(host.unique_visitors)}</td>
+                  <td className="px-2 py-3 sm:px-4 text-right font-mono hidden md:table-cell">{formatBytes(host.bytes_sent)}</td>
+                  <td className="px-2 py-3 sm:px-4 text-right font-mono hidden md:table-cell">{formatResponseTime(host.avg_response_time)}</td>
+                  <td className="px-2 py-3 sm:px-4 text-right">
                     <span className={`font-mono ${
                       host.error_rate > 5 ? 'text-red-600 dark:text-red-400' : host.error_rate > 1 ? 'text-yellow-700 dark:text-yellow-400' : 'text-green-600 dark:text-green-400'
                     }`}>

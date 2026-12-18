@@ -572,7 +572,7 @@ export default function UpdatesPage() {
                   </Button>
                 </div>
                 {selectedRelease?.version === appInfo.releases[0].version && (
-                  <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted p-4 text-sm text-foreground">
+                  <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted p-4 text-sm text-foreground">
                     {appInfo.releases[0].changelog}
                   </pre>
                 )}
@@ -644,7 +644,7 @@ export default function UpdatesPage() {
                     </div>
 
                     {selectedRelease?.version === release.version && release.changelog && (
-                      <pre className="mt-3 rounded-lg border border-border bg-muted p-3 text-sm whitespace-pre-wrap">
+                      <pre className="mt-3 rounded-lg border border-border bg-muted p-3 text-sm whitespace-pre-wrap wrap-anywhere">
                         {release.changelog}
                       </pre>
                     )}

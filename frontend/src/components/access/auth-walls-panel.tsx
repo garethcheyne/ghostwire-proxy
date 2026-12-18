@@ -55,14 +55,6 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { UsedBy, deleteWarning } from '@/components/access/used-by'
 import { PageHeader } from '@/components/page-header'
 import { ContentSkeleton, LoadError } from '@/components/load-state'
@@ -715,7 +707,7 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
 
       {/* Create/Edit Wall Dialog */}
       <Dialog open={showWallDialog} onOpenChange={setShowWallDialog}>
-        <DialogContent>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {editingWall ? 'Edit Auth Wall' : 'Add Auth Wall'}
@@ -832,7 +824,7 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
 
       {/* Add User Dialog */}
       <Dialog open={showUserDialog} onOpenChange={setShowUserDialog}>
-        <DialogContent>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add Local User</DialogTitle>
             <DialogDescription>
@@ -903,7 +895,7 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
 
       {/* Sessions Dialog */}
       <Dialog open={showSessionsDialog} onOpenChange={setShowSessionsDialog}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-4xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Active Sessions - {selectedWall?.name}</DialogTitle>
             <DialogDescription>
@@ -942,42 +934,15 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
                 No active sessions
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>User</TableHead>
-                    <TableHead>Provider</TableHead>
-                    <TableHead>IP Address</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead>Expires</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {sessions.map((session) => (
-                    <TableRow key={session.id}>
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">{session.username}</div>
-                          {session.email && (
-                            <div className="text-xs text-muted-foreground">{session.email}</div>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
+              // A list, not a table: this dialog is narrow on every screen, and a table of seven
+              // columns had to scroll sideways in it.
+              <div className="divide-y divide-border rounded-lg border border-border">
+                {sessions.map((session) => (
+                  <div key={session.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium break-all">{session.username}</span>
                         <Badge variant="secondary">{session.user_type}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {session.ip_address ? <IpAddress ip={session.ip_address} /> : '-'}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {formatDate(session.created_at)}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {formatDate(session.expires_at)}
-                      </TableCell>
-                      <TableCell>
                         {session.revoked ? (
                           <Badge variant="destructive">Revoked</Badge>
                         ) : new Date(session.expires_at) < new Date() ? (
@@ -985,23 +950,28 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
                         ) : (
                           <Badge variant="default">Active</Badge>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        {!session.revoked && new Date(session.expires_at) >= new Date() && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-red-600 dark:text-red-400"
-                            onClick={() => handleRevokeSession(session.id)}
-                          >
-                            Revoke
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                      </div>
+                      {session.email && (
+                        <div className="text-xs text-muted-foreground break-all">{session.email}</div>
+                      )}
+                      {session.ip_address && <IpAddress ip={session.ip_address} />}
+                      <div className="text-xs text-muted-foreground">
+                        {formatDate(session.created_at)} → {formatDate(session.expires_at)}
+                      </div>
+                    </div>
+                    {!session.revoked && new Date(session.expires_at) >= new Date() && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="self-end text-red-600 dark:text-red-400 sm:self-start"
+                        onClick={() => handleRevokeSession(session.id)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
@@ -1015,7 +985,7 @@ export function AuthWallsPanel({ embedded = false }: { embedded?: boolean }) {
 
       {/* TOTP Setup Dialog */}
       <Dialog open={showTotpDialog} onOpenChange={setShowTotpDialog}>
-        <DialogContent>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Enable Two-Factor Authentication</DialogTitle>
             <DialogDescription>

@@ -51,7 +51,7 @@ export function createActorColumns(actions: {
   firewallAvailable?: boolean
   enableSelection?: boolean
 }): ColumnDef<DataTableFeatures, ThreatActor>[] {
-  // Phones show the key columns only (meta.className hides the rest below md).
+  // The table drops low-value columns below md (meta.className); phones get a card per row instead.
   return [
     // Row selection checkbox (only when enabled)
     ...(actions.enableSelection ? [{
@@ -88,7 +88,8 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'country_name',
-      meta: { className: 'hidden md:table-cell' },
+      // The IP's country badge already says it; the full name gets a column on very wide screens.
+      meta: { className: 'hidden 2xl:table-cell' },
       header: 'Country',
       cell: ({ row }) => {
         const name = row.getValue('country_name') as string | null
@@ -110,6 +111,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'threat_score',
+      meta: { label: 'Score' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -124,7 +126,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'total_events',
-      meta: { className: 'hidden md:table-cell' },
+      meta: { className: 'hidden md:table-cell', label: 'Events' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -161,7 +163,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'last_seen',
-      meta: { className: 'hidden md:table-cell' },
+      meta: { className: 'hidden md:table-cell', label: 'Last seen' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -208,40 +210,40 @@ export function createActorColumns(actions: {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-500/10"
+                className="h-8 md:h-7 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-500/10"
                 onClick={() => actions.onInvestigate!(actor.ip_address)}
                 title="Investigate IP"
               >
                 <Search className="h-3.5 w-3.5 mr-1" />
-                <span className="hidden sm:inline">Intel</span>
+                <span>Intel</span>
               </Button>
             )}
             {isBlocked ? (
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-green-600 dark:text-green-400 hover:text-green-600 dark:hover:text-green-400 hover:bg-green-500/10"
+                className="h-8 md:h-7 text-xs text-green-600 dark:text-green-400 hover:text-green-600 dark:hover:text-green-400 hover:bg-green-500/10"
                 onClick={() => actions.onUnblock(actor.ip_address)}
               >
                 <Unlock className="h-3.5 w-3.5 mr-1" />
-                <span className="hidden sm:inline">Unblock</span>
+                <span>Unblock</span>
               </Button>
             ) : (
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-red-600 dark:text-red-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10"
+                className="h-8 md:h-7 text-xs text-red-600 dark:text-red-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10"
                 onClick={() => actions.onBlock(actor.ip_address)}
               >
                 <Ban className="h-3.5 w-3.5 mr-1" />
-                <span className="hidden sm:inline">Block</span>
+                <span>Block</span>
               </Button>
             )}
             {actor.current_status !== 'firewall_banned' && (
               <Button
                 variant="ghost"
                 size="sm"
-                className={`h-7 text-xs ${
+                className={`h-8 md:h-7 text-xs ${
                   actions.firewallAvailable
                     ? 'text-brand-2 hover:text-brand-2 hover:bg-purple-500/10'
                     : 'text-muted-foreground/40 cursor-not-allowed'
@@ -251,13 +253,13 @@ export function createActorColumns(actions: {
                 title={actions.firewallAvailable ? 'Push IP to network firewall' : 'No firewall connectors configured — add one in Settings → Firewalls'}
               >
                 <Flame className="h-3.5 w-3.5 mr-1" />
-                <span className="hidden sm:inline">FW Ban</span>
+                <span>FW Ban</span>
               </Button>
             )}
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 text-muted-foreground hover:text-red-500"
+              className="size-8 md:size-7 text-muted-foreground hover:text-red-500"
               onClick={() => actions.onDelete(actor.id, actor.ip_address)}
               title="Delete actor"
             >

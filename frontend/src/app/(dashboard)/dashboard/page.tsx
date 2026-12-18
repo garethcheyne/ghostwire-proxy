@@ -298,11 +298,11 @@ export default function DashboardPage() {
                 {threatStats.top_actors.slice(0, 5).map((actor) => (
                   <div
                     key={actor.ip}
-                    className="flex items-center justify-between rounded-lg border border-border p-3"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
                       <div
-                        className={`h-2 w-2 rounded-full ${
+                        className={`h-2 w-2 shrink-0 rounded-full ${
                           actor.status === 'firewall_banned' || actor.status === 'perm_blocked'
                             ? 'bg-red-500'
                             : actor.status === 'temp_blocked'
@@ -312,14 +312,14 @@ export default function DashboardPage() {
                             : 'bg-slate-400'
                         }`}
                       />
-                      <div>
+                      <div className="min-w-0">
                         <IpAddress ip={actor.ip} />
                         <p className="text-xs text-muted-foreground">
                           {actor.events} events • {actor.status.replace('_', ' ')}
                         </p>
                       </div>
                     </div>
-                    <span className="text-sm font-semibold text-orange-700 dark:text-orange-400">{actor.score}</span>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-orange-700 dark:text-orange-400">{actor.score}</span>
                   </div>
                 ))}
               </div>

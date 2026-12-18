@@ -33,6 +33,7 @@ import { PageHeader } from '@/components/page-header'
 import { StatCard } from '@/components/stat-card'
 import { Bug as HeaderIcon } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 interface HoneypotTrap {
   id: string
@@ -134,6 +135,8 @@ const severityColors: Record<string, string> = {
 
 export default function HoneypotPage() {
   const confirm = useConfirm()
+  // Phones get the hit log as a list of cards instead of a table that scrolls sideways.
+  const isMobile = useIsMobile()
   const [activeTab, setActiveTab] = useState<'overview' | 'traps' | 'hits' | 'intel'>('overview')
   const [stats, setStats] = useState<HoneypotStats | null>(null)
   const [traps, setTraps] = useState<HoneypotTrap[]>([])
@@ -450,12 +453,12 @@ export default function HoneypotPage() {
                 ) : (
                   <div className="space-y-2">
                     {stats.recent_hits.map((h, i) => (
-                      <div key={i} className="flex items-center gap-3 text-sm py-1 border-b border-border/50 last:border-0">
-                        <span className="text-xs text-muted-foreground w-36">{formatDate(h.timestamp)}</span>
-                        <span className="w-32">
+                      <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm py-1 border-b border-border/50 last:border-0">
+                        <span className="text-xs text-muted-foreground shrink-0 sm:w-36">{formatDate(h.timestamp)}</span>
+                        <span className="min-w-0 sm:w-32">
                           <IpAddress ip={h.ip} />
                         </span>
-                        <code className="bg-muted px-2 py-0.5 rounded text-xs">{h.path}</code>
+                        <code className="min-w-0 break-all bg-muted px-2 py-0.5 rounded text-xs">{h.path}</code>
                         {h.country && <span className="text-xs text-muted-foreground">{h.country}</span>}
                       </div>
                     ))}
@@ -531,6 +534,43 @@ export default function HoneypotPage() {
                 <div className="text-center py-20 text-muted-foreground">
                   <Eye className="h-12 w-12 mx-auto mb-4 opacity-30" />
                   <p>No honeypot hits recorded yet</p>
+                </div>
+              ) : isMobile ? (
+                <div className="bg-card border rounded-lg divide-y divide-border">
+                  {hits.map(hit => (
+                    <div key={hit.id} className="space-y-1.5 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <IpAddress ip={hit.client_ip} countryCode={hit.country_code} countryName={hit.country_name} />
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className={`text-xs px-2 py-0.5 rounded-full ${
+                            hit.action_taken === 'blocked'
+                              ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                              : 'bg-slate-500/10 text-muted-foreground'
+                          }`}>
+                            {hit.action_taken}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => lookupIpIntel(hit.client_ip)}
+                            title="Full IP intel lookup"
+                            aria-label={`IP intel for ${hit.client_ip}`}
+                          >
+                            <Eye />
+                          </Button>
+                        </div>
+                      </div>
+                      <code className="block text-xs bg-muted px-1.5 py-0.5 rounded break-all">
+                        {hit.request_method ? `${hit.request_method} ` : ''}{hit.trap_path}
+                      </code>
+                      {hit.user_agent && (
+                        <p className="text-xs text-muted-foreground break-all">{hit.user_agent}</p>
+                      )}
+                      <p className="text-xs text-muted-foreground">{formatDate(hit.timestamp)}</p>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div className="bg-card border rounded-lg overflow-hidden">
