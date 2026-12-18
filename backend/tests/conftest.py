@@ -58,6 +58,7 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # import time, so it must already point at the throwaway database.
 from app.core.auth_session import create_session  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
+from app.core.database import engine as app_engine  # noqa: E402
 from app.core.security import get_password_hash  # noqa: E402
 from app.models.user import User  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
@@ -123,16 +124,47 @@ def _reset_in_memory_state():
     traffic_rollup_service._reroll_task = None
 
 
+async def _build_schema():
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    async with engine.begin() as conn:
+        # A clean schema even if an earlier run was killed half-way.
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema():
+    """Build the schema once per run. Building and dropping every table and index around each
+    test was most of the suite's time; emptying the tables (below) gives each test the same
+    clean start."""
+    import asyncio
+
+    asyncio.run(_build_schema())
+
+
+# Every table, children first, in one round trip. DELETE rather than TRUNCATE: TRUNCATE gives
+# every table new files even when it is empty (about 0.8 s a test for this schema), and most
+# tests touch only a few tables. No table uses a sequence, so there is nothing to restart.
+# Only ever run against the throwaway *_test database checked above.
+_EMPTY_ALL = "".join(f'DELETE FROM "{t.name}";' for t in reversed(Base.metadata.sorted_tables))
+
+
 @pytest.fixture(autouse=True)
 async def setup_database():
-    """Create all tables before each test, drop after."""
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    """Each test starts with empty tables."""
     yield
     async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    # Dispose connections so they don't leak across event loops
+        raw = await conn.get_raw_connection()
+        # asyncpg runs a multi-statement string (no parameters) as one simple query.
+        await raw.driver_connection.execute(_EMPTY_ALL)
+    # Dispose connections so they don't leak across event loops: the test engine, and the app's
+    # own (AsyncSessionLocal, used by background work), whose pooled connections belong to this
+    # test's loop and fail in the next one.
     await test_engine.dispose()
+    await app_engine.dispose()
 
 
 @pytest.fixture
