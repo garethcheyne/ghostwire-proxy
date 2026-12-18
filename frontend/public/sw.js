@@ -225,6 +225,9 @@ self.addEventListener('push', (event) => {
     data: data.data,
     actions: data.actions,
     requireInteraction: data.requireInteraction,
+    // Alerts of one kind share a tag, so a new one replaces the last on screen: still sound
+    // and buzz for it, or a second attacker's alert would arrive silently.
+    renotify: true,
     vibrate: [100, 50, 100],
   };
 
@@ -245,7 +248,11 @@ self.addEventListener('notificationclick', (event) => {
   // Determine URL based on notification type
   switch (notificationData.type) {
     case 'threat':
+    case 'attack':
       url = '/dashboard/threats';
+      break;
+    case 'agent':
+      url = '/dashboard/agent-detection';
       break;
     case 'update':
       url = '/dashboard/settings/updates';
@@ -263,6 +270,10 @@ self.addEventListener('notificationclick', (event) => {
       if (notificationData.url) {
         url = notificationData.url;
       }
+  }
+
+  if (typeof notificationData.url === 'string' && notificationData.url.startsWith('/') && !notificationData.url.startsWith('//')) {
+    url = notificationData.url;
   }
 
   // Handle action buttons

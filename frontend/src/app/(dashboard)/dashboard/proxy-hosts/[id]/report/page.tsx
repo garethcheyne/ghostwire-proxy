@@ -153,7 +153,7 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="rounded-xl border border-border bg-card p-5 break-inside-avoid">
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5 break-inside-avoid">
       <h2 className="text-base font-semibold">{title}</h2>
       {subtitle && <p className="text-xs text-muted-foreground mt-0.5 mb-3">{subtitle}</p>}
       <div className={subtitle ? '' : 'mt-3'}>{children}</div>
@@ -162,7 +162,8 @@ function Section({
 }
 
 /** A compact table that scrolls horizontally on small screens rather than
- *  pushing the page wide. */
+ *  pushing the page wide. On phones it has no minimum width and the first
+ *  column (paths, domains, IPs) may wrap, so most tables fit without scrolling. */
 function Table({
   headers,
   rows,
@@ -179,7 +180,7 @@ function Table({
   }
   return (
     <div className="overflow-x-auto -mx-1">
-      <table className="w-full text-sm min-w-[380px]">
+      <table className="w-full text-sm sm:min-w-[380px]">
         <thead>
           <tr className="border-b border-border">
             {headers.map((h, i) => (
@@ -200,7 +201,9 @@ function Table({
               {r.map((c, j) => (
                 <td
                   key={j}
-                  className={`py-1.5 px-1 ${align[j] === 'right' ? 'text-right tabular-nums' : ''}`}
+                  className={`py-1.5 px-1 ${align[j] === 'right' ? 'text-right tabular-nums' : ''} ${
+                    j === 0 ? 'max-sm:wrap-anywhere' : ''
+                  }`}
                 >
                   {c}
                 </td>
@@ -448,7 +451,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
             </>
           }
           actions={
-            <div className="flex items-center gap-2 print:hidden">
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
               <select
                 value={period}
                 onChange={(e) => setPeriod(e.target.value)}
@@ -537,7 +540,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
         </Section>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Section title="Most requested paths">
           <Table
             headers={['Path', 'Requests', 'Visitors', 'Avg', 'Errors']}
@@ -685,7 +688,7 @@ export default function HostReportPage({ params }: { params: Promise<{ id: strin
         title="Security"
         subtitle={`${num(sec.total_events)} events from ${num(sec.unique_attackers)} unique addresses · ${sec.blocked_percent ?? 0}% blocked`}
       >
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <div>
             <h3 className="text-sm font-medium mb-2 flex items-center gap-1.5">
               <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-400" />

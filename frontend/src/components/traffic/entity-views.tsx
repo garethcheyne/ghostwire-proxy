@@ -61,7 +61,7 @@ export function TrafficOverviewView({
   return (
     <div className="space-y-4">
       <SummaryCards data={data} loading={isPending} />
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Panel title="Requests by status">
           <RequestsChart data={data} />
         </Panel>
@@ -72,7 +72,7 @@ export function TrafficOverviewView({
       <Panel title="Status codes">
         <StatusCodes data={data} onSelect={(code) => onFilter({ status: [String(code)] })} />
       </Panel>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Panel title="Top paths">
           <TopList items={paths.data} loading={paths.isPending} onSelect={(i) => onFilter({ path: i.value, pathMode: 'prefix' })} />
         </Panel>
@@ -342,7 +342,9 @@ export function BackendsView({ filters, onDrill }: { filters: TrafficFilters; on
                     className={cn(b.backend && 'cursor-pointer')}
                     onClick={() => b.backend && onDrill({ kind: 'backend', id: b.backend })}
                   >
-                    <TableCell>
+                    {/* Wraps (cells are nowrap by default) so the long "forward host of …" list can't push
+                        the numbers off a phone screen. */}
+                    <TableCell className="whitespace-normal wrap-anywhere">
                       <div className="font-mono text-sm">{b.backend || '(answered by the proxy)'}</div>
                       <div className="text-xs text-muted-foreground">
                         {b.label ||

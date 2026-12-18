@@ -180,8 +180,8 @@ export default function KnownIpsPage() {
             <thead>
               <tr className="border-b border-border">
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Label</th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">IP Address</th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Group</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">IP Address</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Group</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">Category</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden lg:table-cell">Notes</th>
                 <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -219,11 +219,15 @@ export default function KnownIpsPage() {
                           <ShieldCheck className="h-4 w-4 text-green-600 dark:text-green-400" aria-label="Recognised as benign" />
                         )}
                       </div>
+                      {/* Phones: the IP sits under the label (its own column is hidden below md). */}
+                      <div className="mt-1 md:hidden">
+                        <IpAddress ip={k.ip_address} className="flex-wrap break-all" />
+                      </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 hidden md:table-cell">
                       <IpAddress ip={k.ip_address} />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 hidden md:table-cell">
                       {k.group_name && (
                         <Button
                           variant="secondary"

@@ -26,6 +26,7 @@ speculation. Ordered by severity/impact.
 | [14](14-admin-ui-slow-raw-log-scans.md) | Admin pages scan raw traffic logs (up to 112 s) | **High** | Partly done (new rollups deferred) | "the UI takes time to render" |
 | [15](15-lan-gateway-internal-traffic.md) | LAN gateway: log NAT-loopback traffic as internal | Medium | Done | "why is it logging my gateway 192.168.0.1?" |
 | [16](16-ip-hover-card-everywhere-with-ban.md) | IP hover card everywhere, with block / firewall-ban | Medium | Done | "I should be able to ban from the IP card" |
+| [17](17-attack-alerts-on-the-phone.md) | Under-attack and suspected-attack alerts on the phone | High | Done | "the PWA should be warning me we are under attack or suspected attack" |
 
 ## Quick summary
 

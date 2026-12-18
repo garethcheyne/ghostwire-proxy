@@ -57,6 +57,8 @@ class AlertChannelResponse(BaseModel):
 # follow the user's host_down preference until they have one of their own
 # (see alert_service.PREFERENCE_FALLBACK).
 ALERT_TYPES = (
+    'under_attack',
+    'agent_detected',
     'threat_detected',
     'ip_blocked',
     'firewall_pushed',

@@ -211,7 +211,7 @@ export default function CertificatesPage() {
       ) : isError ? (
         <LoadError what="certificates" onRetry={() => refetch()} />
       ) : (
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {certificates.length === 0 ? (
           <div className="col-span-full rounded-xl border border-border bg-card p-12 text-center">
             <Shield className="mx-auto h-12 w-12 mb-4 text-muted-foreground opacity-50" />

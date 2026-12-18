@@ -50,9 +50,12 @@ export function createEventColumns(actions: {
   onDelete: (id: string) => void
   onInvestigate?: (ip: string) => void
 }): ColumnDef<DataTableFeatures, ThreatEvent>[] {
+  // Phones show the key columns only (meta.className hides the rest below md).
   return [
     {
       accessorKey: 'timestamp',
+      // Cells are nowrap by default; on phones the date and time may stack.
+      meta: { className: 'max-md:whitespace-normal' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -64,7 +67,7 @@ export function createEventColumns(actions: {
         try {
           const date = new Date(d)
           return (
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
+            <span className="text-xs text-muted-foreground md:whitespace-nowrap">
               {date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{' '}
               {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
@@ -76,12 +79,13 @@ export function createEventColumns(actions: {
       accessorKey: 'client_ip',
       header: 'IP Address',
       cell: ({ row }) => (
-        <IpAddress ip={row.getValue('client_ip')} />
+        <IpAddress ip={row.getValue('client_ip')} className="max-md:flex-wrap" />
       ),
       filterFn: 'includesString',
     },
     {
       accessorKey: 'host',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Host',
       cell: ({ row }) => {
         const host = row.getValue('host') as string | null
@@ -96,6 +100,7 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'category',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Category',
       cell: ({ row }) => {
         const cat = row.getValue('category') as string
@@ -147,6 +152,7 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'rule_name',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Rule',
       cell: ({ row }) => {
         const rule = row.getValue('rule_name') as string | null
@@ -172,6 +178,7 @@ export function createEventColumns(actions: {
     },
     {
       accessorKey: 'request_uri',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Request',
       cell: ({ row }) => {
         const method = row.original.request_method

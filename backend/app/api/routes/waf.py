@@ -495,6 +495,18 @@ async def _why_not_blockable(db: AsyncSession, ip: str) -> tuple[bool, bool, str
     return gateway, trusted, None
 
 
+@router.get("/attack-status")
+async def get_attack_status(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Is there an attack right now, or a suspected one (an AI agent)? For the banner on every
+    page, which asks every 30 seconds; cached for 10 so many open tabs cost one query."""
+    from app.services.attack_alerts import attack_status
+
+    return await cached_json("waf:attack-status", 10, lambda: attack_status(db))
+
+
 BLOCKED_LIST_CAP = 10_000
 
 

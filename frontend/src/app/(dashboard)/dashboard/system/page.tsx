@@ -275,7 +275,7 @@ export default function SystemMonitorPage() {
       {activeTab === 'monitor' && !isLoading && status && (
       <>
       {/* Service Health Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {status && Object.entries(status.services).map(([name, service]) => (
           <div
             key={name}
@@ -305,7 +305,7 @@ export default function SystemMonitorPage() {
 
       {/* Resource Usage Overview */}
       {status && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           {/* CPU */}
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between mb-3">
@@ -538,8 +538,8 @@ export default function SystemMonitorPage() {
                 {status.containers.map((container) => (
                   <tr key={container.name} className="hover:bg-muted/50">
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <Container className="h-4 w-4 text-muted-foreground" />
+                      <div className="flex flex-wrap items-center gap-x-2">
+                        <Container className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <span className="font-medium">{container.name}</span>
                         {container.id && (
                           <span className="text-xs text-muted-foreground font-mono">
@@ -618,7 +618,7 @@ export default function SystemMonitorPage() {
             <Database className="h-5 w-5 text-muted-foreground" />
             <h3 className="font-semibold">Database Statistics</h3>
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <StatCard
               title="Database Size"
               value={formatBytes(status.database.size_bytes || 0)}

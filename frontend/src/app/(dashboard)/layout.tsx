@@ -7,6 +7,8 @@ import { HeaderSearch } from '@/components/layout/header-search'
 import { HeaderActions } from '@/components/layout/header-actions'
 import { UserMenu } from '@/components/layout/user-menu'
 import { UpdateBanner } from '@/components/layout/update-banner'
+import { AttackBanner } from '@/components/attack-banner'
+import { PushPrompt } from '@/components/notifications/push-prompt'
 import { navigation, mobileTabs } from '@/components/layout/nav-config'
 import { ConfirmDialogProvider } from '@/components/confirm-dialog'
 import { IpActionsProvider } from '@/components/ip-actions-provider'
@@ -70,7 +72,13 @@ export default function DashboardLayout({
           headerStart={<HeaderSearch />}
           headerActions={<HeaderActions />}
           userMenu={<UserMenu />}
-          banner={<UpdateBanner />}
+          banner={
+            <>
+              <AttackBanner />
+              <PushPrompt />
+              <UpdateBanner />
+            </>
+          }
         >
           {/* Pages that read the URL (useSearchParams) render in the browser only; the rest of the
               page, and the shell, are prerendered around them. */}

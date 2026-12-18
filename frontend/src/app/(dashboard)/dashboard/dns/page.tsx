@@ -299,7 +299,7 @@ export default function DnsPage() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
           {/* Zones Sidebar */}
           <div className="lg:col-span-1 space-y-4">
             {/* Provider Selector */}
@@ -436,11 +436,14 @@ export default function DnsPage() {
                                 {record.type}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-sm font-mono" data-private="domain">
+                            <td className="px-4 py-3 text-sm font-mono max-md:break-all" data-private="domain">
                               {record.name}
                             </td>
                             <td className="px-4 py-3 text-sm font-mono max-w-xs truncate" data-private="address">
-                              {record.content}
+                              {/* Table cells ignore max-width, so phones cap the content's own width. */}
+                              <div className="max-md:max-w-[8rem] max-md:truncate" title={record.content}>
+                                {record.content}
+                              </div>
                             </td>
                             <td className="px-4 py-3 hidden md:table-cell">
                               <span title={record.proxied ? "Proxied" : "DNS Only"}>

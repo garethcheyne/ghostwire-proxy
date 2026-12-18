@@ -177,7 +177,7 @@ export default function DashboardPage() {
       )}
 
       {/* Recent Activity */}
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
         {/* Active Hosts */}
         <div className="rounded-xl border border-border bg-card">
           <div className="border-b border-border p-3 sm:p-4">
@@ -286,7 +286,7 @@ export default function DashboardPage() {
 
       {/* Threat Overview */}
       {threatStats && threatStats.top_actors.length > 0 && (
-        <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
           {/* Top Threat Actors */}
           <div className="rounded-xl border border-border bg-card">
             <div className="border-b border-border p-4 flex items-center justify-between">
@@ -381,7 +381,7 @@ export default function DashboardPage() {
             <StatCard title="Failed" value={authErrors.summary.failed_logins} icon={KeyRound} tone="danger" description="Last 24 hours" />
           </div>
 
-          <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
             {/* Recent 403/401 Events */}
             <div className="rounded-xl border border-border bg-card">
               <div className="border-b border-border p-4 flex items-center justify-between">

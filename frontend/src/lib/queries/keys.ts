@@ -61,6 +61,8 @@ export const wafKeys = {
   actorStatus: (ip: string) => [...wafKeys.all, 'actor-status', ip] as const,
   /** GET /api/waf/blocked-ips: every IP blocked now, matched by each IP on screen. */
   blockedIps: () => [...wafKeys.all, 'blocked-ips'] as const,
+  /** GET /api/waf/attack-status: the under-attack / suspected-attack banner on every page. */
+  attackStatus: () => [...wafKeys.all, 'attack-status'] as const,
 }
 
 export const analyticsKeys = {

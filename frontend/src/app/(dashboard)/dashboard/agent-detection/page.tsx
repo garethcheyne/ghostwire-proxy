@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Bot, ShieldAlert, Eye, Crosshair, KeyRound, Loader2, ChevronRight } from 'lucide-react'
 import { PageHeader } from '@/components/page-header'
 import { StatCard } from '@/components/stat-card'
@@ -39,6 +39,29 @@ function parseList(json: string | null): string[] {
   } catch {
     return []
   }
+}
+
+/** On a phone an IPv6 address may wrap anywhere; IPv4 ones are short enough to stay whole. */
+function ipWrap(ip: string): string | undefined {
+  return ip.includes(':') ? 'max-md:break-all' : undefined
+}
+
+function SignalChips({ reasons }: { reasons: string | null }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {parseList(reasons).map((r) => (
+        <span key={r} className="rounded bg-muted px-1.5 py-0.5 text-xs">{r}</span>
+      ))}
+    </div>
+  )
+}
+
+function EngagedLabel({ applied }: { applied: boolean }) {
+  return applied ? (
+    <span className="text-xs text-red-600 dark:text-red-400">deceived</span>
+  ) : (
+    <span className="text-xs text-muted-foreground">logged</span>
+  )
 }
 
 // ── Settings card ─────────────────────────────────────────────────────────────
@@ -125,7 +148,7 @@ function SettingsCard() {
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3 border-t border-border pt-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 border-t border-border pt-4">
         <label className="space-y-1">
           <span className="text-sm font-medium">Suspect score</span>
           <Input
@@ -170,7 +193,7 @@ function SettingsCard() {
           />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="space-y-1">
             <span className="text-sm font-medium">Ban score</span>
             <Input
@@ -272,7 +295,7 @@ function CaptureRows({ ip }: { ip: string }) {
   }
   return (
     <tr>
-      <td colSpan={7} className="bg-muted/30 px-4 py-3">
+      <td colSpan={7} className="bg-muted/30 px-3 py-3 md:px-4">
         <div className="space-y-3">
           {data.map((c) => (
             <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
@@ -283,7 +306,7 @@ function CaptureRows({ ip }: { ip: string }) {
               </div>
               {c.user_agent && <div className="mt-1 break-all text-muted-foreground">UA: {c.user_agent}</div>}
               {c.request_headers && (
-                <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 text-[11px] leading-relaxed">
+                <pre className="mt-2 max-h-48 overflow-auto rounded max-md:whitespace-pre-wrap max-md:break-all bg-muted p-2 text-[11px] leading-relaxed">
                   {(() => {
                     try {
                       return JSON.stringify(JSON.parse(c.request_headers), null, 2)
@@ -320,32 +343,37 @@ function DetectionsTable() {
       <table className="w-full text-sm">
         <thead className="border-b border-border text-left text-xs uppercase text-muted-foreground">
           <tr>
-            <th className="px-4 py-3">Client</th>
-            <th className="px-4 py-3">Verdict</th>
-            <th className="px-4 py-3">Score</th>
-            <th className="px-4 py-3">Signals</th>
-            <th className="px-4 py-3">Target host</th>
-            <th className="px-4 py-3">Engaged</th>
-            <th className="px-4 py-3">Last seen</th>
+            {/* Phones keep client, verdict and score; the rest moves into the expanded row. */}
+            <th className="px-3 py-3 md:px-4">Client</th>
+            <th className="px-3 py-3 md:px-4">Verdict</th>
+            <th className="px-3 py-3 md:px-4">Score</th>
+            <th className="hidden px-4 py-3 md:table-cell">Signals</th>
+            <th className="hidden px-4 py-3 md:table-cell">Target host</th>
+            <th className="hidden px-4 py-3 md:table-cell">Engaged</th>
+            <th className="hidden px-4 py-3 md:table-cell">Last seen</th>
           </tr>
         </thead>
         <tbody>
           {data.map((d) => {
             const isOpen = open === d.client_ip
             return (
-              <>
+              <Fragment key={d.client_ip}>
                 <tr
-                  key={d.client_ip}
                   className="cursor-pointer border-b border-border/60 hover:bg-muted/40"
                   onClick={() => setOpen(isOpen ? null : d.client_ip)}
                 >
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3 md:px-4">
                     <div className="flex items-center gap-2">
-                      <ChevronRight className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                      <IpAddress ip={d.client_ip} countryCode={d.country_code} countryName={d.country_name} />
+                      <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+                      <IpAddress
+                        ip={d.client_ip}
+                        countryCode={d.country_code}
+                        countryName={d.country_name}
+                        className={ipWrap(d.client_ip)}
+                      />
                     </div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3 md:px-4">
                     <div className="flex flex-wrap items-center gap-1">
                       <VerdictBadge verdict={d.verdict} />
                       {d.banned_at && (
@@ -358,26 +386,38 @@ function DetectionsTable() {
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 font-mono">{d.score}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
-                      {parseList(d.reasons).map((r) => (
-                        <span key={r} className="rounded bg-muted px-1.5 py-0.5 text-xs">{r}</span>
-                      ))}
-                    </div>
+                  <td className="px-3 py-3 font-mono md:px-4">{d.score}</td>
+                  <td className="hidden px-4 py-3 md:table-cell">
+                    <SignalChips reasons={d.reasons} />
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground">{d.host ?? '—'}</td>
-                  <td className="px-4 py-3">
-                    {d.active_deception_applied ? (
-                      <span className="text-xs text-red-600 dark:text-red-400">deceived</span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">logged</span>
-                    )}
+                  <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">{d.host ?? '—'}</td>
+                  <td className="hidden px-4 py-3 md:table-cell">
+                    <EngagedLabel applied={d.active_deception_applied} />
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground">{new Date(d.last_seen).toLocaleString()}</td>
+                  <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">
+                    {new Date(d.last_seen).toLocaleString()}
+                  </td>
                 </tr>
+                {isOpen && (
+                  // The columns hidden on phones, shown at the top of the expanded row instead.
+                  <tr className="md:hidden">
+                    <td colSpan={7} className="space-y-2 bg-muted/30 px-3 pt-3 text-xs">
+                      <SignalChips reasons={d.reasons} />
+                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                        <dt className="text-muted-foreground">Target host</dt>
+                        <dd className="break-all">{d.host ?? '—'}</dd>
+                        <dt className="text-muted-foreground">Engaged</dt>
+                        <dd>
+                          <EngagedLabel applied={d.active_deception_applied} />
+                        </dd>
+                        <dt className="text-muted-foreground">Last seen</dt>
+                        <dd>{new Date(d.last_seen).toLocaleString()}</dd>
+                      </dl>
+                    </td>
+                  </tr>
+                )}
                 {isOpen && <CaptureRows ip={d.client_ip} />}
-              </>
+              </Fragment>
             )
           })}
         </tbody>
@@ -403,22 +443,28 @@ function HoneytokensTable() {
       <table className="w-full text-sm">
         <thead className="border-b border-border text-left text-xs uppercase text-muted-foreground">
           <tr>
-            <th className="px-4 py-3">Token</th>
-            <th className="px-4 py-3">Kind</th>
-            <th className="px-4 py-3">Served to</th>
-            <th className="px-4 py-3">Replayed</th>
+            <th className="px-3 py-3 md:px-4">Token</th>
+            <th className="hidden px-4 py-3 md:table-cell">Kind</th>
+            <th className="px-3 py-3 md:px-4">Served to</th>
+            <th className="px-3 py-3 md:px-4">Replayed</th>
           </tr>
         </thead>
         <tbody>
           {data.map((t) => (
             <tr key={t.id} className="border-b border-border/60">
-              <td className="px-4 py-3 font-mono text-xs">{t.token.slice(0, 10)}…{t.token.slice(-4)}</td>
-              <td className="px-4 py-3">{t.kind ?? '—'}</td>
-              <td className="px-4 py-3">{t.served_to_ip ? <IpAddress ip={t.served_to_ip} /> : '—'}</td>
-              <td className="px-4 py-3">
+              <td className="px-3 py-3 md:px-4">
+                <span className="font-mono text-xs">{t.token.slice(0, 10)}…{t.token.slice(-4)}</span>
+                {/* The Kind column is hidden on phones; show it under the token instead. */}
+                <div className="text-xs text-muted-foreground md:hidden">{t.kind ?? '—'}</div>
+              </td>
+              <td className="hidden px-4 py-3 md:table-cell">{t.kind ?? '—'}</td>
+              <td className="px-3 py-3 md:px-4">
+                {t.served_to_ip ? <IpAddress ip={t.served_to_ip} className={ipWrap(t.served_to_ip)} /> : '—'}
+              </td>
+              <td className="px-3 py-3 md:px-4">
                 {t.used ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-red-600 dark:text-red-400">
-                    yes — from {t.used_from_ip ? <IpAddress ip={t.used_from_ip} /> : 'unknown'}
+                  <span className="inline-flex flex-wrap items-center gap-1 text-xs text-red-600 dark:text-red-400">
+                    yes — from {t.used_from_ip ? <IpAddress ip={t.used_from_ip} className={ipWrap(t.used_from_ip)} /> : 'unknown'}
                   </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">no</span>
@@ -445,7 +491,7 @@ export default function AgentDetectionPage() {
         description="Detect autonomous AI pentest agents (ARTEX-class) probing your hosts, record their traffic, and engage them with active deception."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title="Confirmed" value={stats?.confirmed ?? 0} icon={ShieldAlert} tone="danger" />
         <StatCard title="Suspected" value={stats?.suspected ?? 0} icon={Eye} tone="warning" />
         <StatCard title="Seen today" value={stats?.detections_today ?? 0} icon={Crosshair} />

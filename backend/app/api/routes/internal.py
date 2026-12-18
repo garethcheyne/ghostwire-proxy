@@ -629,7 +629,14 @@ async def log_agent_detect_event(
             host=data.host,
         )
 
-    await agent_detection_service.record_detection(
+    # The verdict before this event, so a new agent or a newly confirmed one can be announced.
+    from app.models.agent_detection import AgentDetection
+
+    previous_verdict = (
+        await db.execute(select(AgentDetection.verdict).where(AgentDetection.client_ip == data.client_ip))
+    ).scalar_one_or_none()
+
+    profile = await agent_detection_service.record_detection(
         db,
         client_ip=data.client_ip,
         verdict=data.verdict,
@@ -674,6 +681,26 @@ async def log_agent_detect_event(
     # Auto-ban (off unless switched on): after the threat event, so the IP's threat actor
     # exists for the ban to land on. The proxy picks the ban up on its next blocklist load.
     banned = await agent_detection_service.maybe_autoban(db, data.client_ip)
+
+    # Warn the operator: a new AI agent, or one just confirmed (push + their other channels).
+    try:
+        from app.services import attack_alerts
+        from app.services.threat_service import _send_push_notification_background
+
+        cfg = agent_detection_service.get_config()
+        decision = await attack_alerts.check_agent(
+            client_ip=data.client_ip,
+            previous_verdict=previous_verdict,
+            verdict=profile.verdict,
+            score=profile.score or 0,
+            host=data.host,
+            country_code=data.country_code,
+            allowlisted=agent_detection_service.is_allowlisted(data.client_ip, cfg.get("agentdef_allowlist")),
+            banned=banned,
+        )
+        _send_push_notification_background(attack_alerts.send(decision))
+    except Exception as e:
+        logger.debug("AI agent alert skipped: %s", e)
 
     return {"status": "recorded", "verdict": data.verdict, "ip": data.client_ip, "banned": banned}
 

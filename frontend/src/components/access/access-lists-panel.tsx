@@ -389,7 +389,7 @@ export function AccessListsPanel({ embedded = false }: { embedded?: boolean }) {
                 <p className="text-xs text-muted-foreground mb-2">
                   What a visitor this list blocks gets instead of the site.
                 </p>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {BLOCKED_OPTIONS.map((opt) => (
                     <label
                       key={opt.value}

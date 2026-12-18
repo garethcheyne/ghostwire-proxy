@@ -322,7 +322,7 @@ export default function SettingsPage() {
           <Server className="h-5 w-5" />
           System Status
         </h2>
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div className="rounded-lg border border-border p-4">
             <p className="text-sm text-muted-foreground mb-1">Nginx Status</p>
             <div className="flex items-center gap-2">
@@ -355,7 +355,7 @@ export default function SettingsPage() {
           What happens when someone visits your server by IP address or uses a hostname that isn&apos;t configured as a proxy host.
         </p>
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { value: 'congratulations', label: 'Ghostwire Welcome', desc: 'Show the Ghostwire Proxy landing page' },
               { value: 'redirect', label: 'Redirect', desc: 'Redirect to a custom URL' },
@@ -522,7 +522,7 @@ export default function SettingsPage() {
       </Link>
 
       {/* API keys and AI agents (MCP) */}
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {[
           {
             href: '/dashboard/settings/api-keys',

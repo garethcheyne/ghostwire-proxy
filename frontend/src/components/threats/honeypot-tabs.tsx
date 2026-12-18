@@ -483,9 +483,9 @@ export function HoneypotTabs({ activeSubTab, onInvestigateIp }: HoneypotTabsProp
                 <tbody>
                   {hits.map(hit => (
                     <tr key={hit.id} className="border-b border-border/50 hover:bg-muted/20">
-                      <td className="px-2 sm:px-4 py-2 text-xs text-muted-foreground whitespace-nowrap">{formatDate(hit.timestamp)}</td>
+                      <td className="px-2 sm:px-4 py-2 text-xs text-muted-foreground md:whitespace-nowrap">{formatDate(hit.timestamp)}</td>
                       <td className="px-2 sm:px-4 py-2"><IpAddress ip={hit.client_ip} /></td>
-                      <td className="px-2 sm:px-4 py-2"><code className="text-xs bg-muted px-1.5 py-0.5 rounded">{hit.trap_path}</code></td>
+                      <td className="px-2 sm:px-4 py-2"><code className="text-xs bg-muted px-1.5 py-0.5 rounded break-all">{hit.trap_path}</code></td>
                       <td className="px-2 sm:px-4 py-2 text-xs hidden sm:table-cell">{hit.request_method || '-'}</td>
                       <td className="px-2 sm:px-4 py-2 text-xs hidden md:table-cell">
                         {hit.country_code ? <CountryBadge code={hit.country_code} name={hit.country_name} /> : '-'}

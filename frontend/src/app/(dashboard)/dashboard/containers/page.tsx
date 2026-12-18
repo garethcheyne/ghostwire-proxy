@@ -213,7 +213,7 @@ export default function ContainersPage() {
             />
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 mt-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 mt-4">
             <div className="space-y-2">
               <label className="block text-sm font-medium">Schedule (cron, UTC)</label>
               <input
@@ -385,7 +385,7 @@ export default function ContainersPage() {
 
               {open && (
                 <div className="border-t border-border p-4 space-y-4 bg-muted/20">
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <p className="text-xs uppercase tracking-wide text-muted-foreground mb-1 flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5" />

@@ -1,12 +1,14 @@
 'use client'
 
 import {
+  type CellData,
   type ColumnDef,
   type ColumnFiltersState,
   type ColumnVisibilityState,
   type RowData,
   type RowSelectionState,
   type SortingState,
+  type TableFeatures,
   columnFilteringFeature,
   columnVisibilityFeature,
   createFilteredRowModel,
@@ -36,8 +38,17 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import { useState, ReactNode } from 'react'
+
+declare module '@tanstack/react-table' {
+  // Lets a column add classes to its header and cells, e.g. `meta: { className: 'hidden md:table-cell' }`
+  // to drop a low-value column on phones.
+  interface ColumnMeta<in out TFeatures extends TableFeatures, in out TData extends RowData, TValue extends CellData = CellData> {
+    className?: string
+  }
+}
 
 /**
  * The table features every DataTable uses (TanStack Table v9 registers features explicitly).
@@ -139,7 +150,10 @@ export function DataTable<TData extends RowData>({
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} className="hover:bg-transparent border-border">
                 {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id} className="text-xs font-medium text-muted-foreground h-10">
+                  <TableHead
+                    key={header.id}
+                    className={cn('text-xs font-medium text-muted-foreground h-10', header.column.columnDef.meta?.className)}
+                  >
                     {header.isPlaceholder
                       ? null
                       : flexRender(header.column.columnDef.header, header.getContext())}
@@ -163,7 +177,7 @@ export function DataTable<TData extends RowData>({
                       className="border-border"
                     >
                       {row.getVisibleCells().map((cell) => (
-                        <TableCell key={cell.id} className="py-2.5 text-sm">
+                        <TableCell key={cell.id} className={cn('py-2.5 text-sm', cell.column.columnDef.meta?.className)}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </TableCell>
                       ))}

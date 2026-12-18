@@ -247,7 +247,7 @@ export function TrafficFiltersBar({ filters, onChange, locked = {} }: TrafficFil
         </Select>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div className="flex gap-2">
           <Select value={filters.pathMode} onValueChange={(v) => set({ pathMode: v as 'contains' | 'prefix' })}>
             <SelectTrigger className="h-9 w-[120px] shrink-0">

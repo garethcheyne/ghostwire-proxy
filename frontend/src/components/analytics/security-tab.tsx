@@ -158,10 +158,10 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
       {!stats ? (
         statsQuery.isPending ? (
           <div className="space-y-6" aria-busy="true" aria-label="Loading threat statistics">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
               {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24 rounded-xl sm:h-32" />)}
             </div>
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <Skeleton className="h-[290px] rounded-xl" />
               <Skeleton className="h-[290px] rounded-xl" />
             </div>
@@ -172,7 +172,7 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
       ) : (
       <>
       {/* Threat Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
         <StatCard title="Total Threats" value={formatNumber(stats.total_events)} icon={Shield} description="all time" />
         <StatCard title="Today" value={formatNumber(stats.events_today)} icon={ShieldAlert} tone="warning" description="events detected" />
         <StatCard title="This Week" value={formatNumber(stats.events_this_week)} icon={AlertTriangle} tone="warning" description="events detected" />
@@ -181,7 +181,7 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
       </div>
 
       {/* Severity & Category Charts */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Severity Breakdown */}
         <div className="rounded-xl border border-border bg-card p-6">
           <h3 className="font-semibold mb-4">Severity Breakdown</h3>
@@ -322,7 +322,7 @@ export function SecurityTab({ period, includeInternal = false }: SecurityTabProp
       )}
 
       {/* Auth Errors & Top Threat Actors */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Auth Errors */}
         {!authErrors ? (
           authQuery.isPending ? (

@@ -51,6 +51,7 @@ export function createActorColumns(actions: {
   firewallAvailable?: boolean
   enableSelection?: boolean
 }): ColumnDef<DataTableFeatures, ThreatActor>[] {
+  // Phones show the key columns only (meta.className hides the rest below md).
   return [
     // Row selection checkbox (only when enabled)
     ...(actions.enableSelection ? [{
@@ -80,13 +81,14 @@ export function createActorColumns(actions: {
       cell: ({ row }) => {
         const actor = row.original
         return (
-          <IpAddress ip={actor.ip_address} countryCode={actor.country_code} countryName={actor.country_name} />
+          <IpAddress ip={actor.ip_address} countryCode={actor.country_code} countryName={actor.country_name} className="max-md:flex-wrap" />
         )
       },
       filterFn: 'includesString',
     },
     {
       accessorKey: 'country_name',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Country',
       cell: ({ row }) => {
         const name = row.getValue('country_name') as string | null
@@ -122,6 +124,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'total_events',
+      meta: { className: 'hidden md:table-cell' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -148,6 +151,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'first_seen',
+      meta: { className: 'hidden md:table-cell' },
       header: 'First Seen',
       cell: ({ row }) => (
         <span className="text-xs text-muted-foreground whitespace-nowrap">
@@ -157,6 +161,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'last_seen',
+      meta: { className: 'hidden md:table-cell' },
       header: ({ column }) => (
         <Button variant="ghost" size="sm" className="h-8 -ml-3 text-xs"
           onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
@@ -171,6 +176,7 @@ export function createActorColumns(actions: {
     },
     {
       accessorKey: 'tags',
+      meta: { className: 'hidden md:table-cell' },
       header: 'Tags',
       cell: ({ row }) => {
         const tags = row.getValue('tags') as string[]

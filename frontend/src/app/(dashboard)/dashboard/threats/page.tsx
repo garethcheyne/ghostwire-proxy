@@ -489,7 +489,7 @@ export default function ThreatsPage() {
       ) : activeTab === 'overview' && stats ? (
         <div className="space-y-6">
           {/* Stats Cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard title="Total Events" value={stats.total_events.toLocaleString()} icon={AlertTriangle} />
             <StatCard title="Today" value={stats.events_today.toLocaleString()} icon={Shield} />
             <StatCard title="Threat Actors" value={stats.total_actors} icon={Eye} />
@@ -497,7 +497,7 @@ export default function ThreatsPage() {
           </div>
 
           {/* Severity Breakdown + Top Categories */}
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-border bg-card p-6">
               <h3 className="text-lg font-semibold mb-4">Severity Breakdown</h3>
               <div className="space-y-3">
@@ -541,8 +541,8 @@ export default function ThreatsPage() {
             ) : (
               <div className="space-y-2">
                 {stats.top_actors.map((actor) => (
-                  <div key={actor.ip} className="flex items-center justify-between py-2 border-b border-border last:border-0">
-                    <div className="flex items-center gap-3">
+                  <div key={actor.ip} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 border-b border-border last:border-0">
+                    <div className="flex min-w-0 items-center gap-3">
                       <IpAddress ip={actor.ip} />
                       <span className={`text-xs px-2 py-0.5 rounded-full ${statusColors[actor.status] || statusColors.monitored}`}>
                         {actor.status.replace('_', ' ')}

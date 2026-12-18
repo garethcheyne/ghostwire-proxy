@@ -475,12 +475,12 @@ export default function HoneypotPage() {
                   <p className="text-sm mt-1">Click &quot;Install Defaults&quot; to set up common traps</p>
                 </div>
               ) : (
-                <div className="grid gap-3">
+                <div className="grid grid-cols-1 gap-3">
                   {traps.map(trap => (
                     <div key={trap.id} className={`bg-card border rounded-lg p-4 ${!trap.enabled ? 'opacity-50' : ''}`}>
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 mb-1">
                             <span className="font-semibold">{trap.name}</span>
                             <span className={`text-xs px-2 py-0.5 rounded-full ${trapTypeColors[trap.trap_type] || trapTypeColors.generic}`}>
                               {trapTypeLabels[trap.trap_type] || trap.trap_type}
@@ -494,7 +494,7 @@ export default function HoneypotPage() {
                               </span>
                             )}
                           </div>
-                          <code className="text-sm text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded">{trap.path}</code>
+                          <code className="text-sm text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded break-all">{trap.path}</code>
                           {trap.description && (
                             <p className="text-sm text-muted-foreground mt-1">{trap.description}</p>
                           )}
@@ -502,7 +502,7 @@ export default function HoneypotPage() {
                             {trap.hit_count} hits · Response: {trap.response_code} · {trap.proxy_host_id ? hosts.find(h => h.id === trap.proxy_host_id)?.domain_names[0] || 'Specific host' : 'All hosts'}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           <Switch
                             checked={trap.enabled}
                             onCheckedChange={() => toggleTrap(trap)}
@@ -551,14 +551,14 @@ export default function HoneypotPage() {
                       <tbody>
                         {hits.map(hit => (
                           <tr key={hit.id} className="border-b border-border/50 hover:bg-muted/20">
-                            <td className="px-4 py-2 text-xs text-muted-foreground whitespace-nowrap">
+                            <td className="px-4 py-2 text-xs text-muted-foreground md:whitespace-nowrap">
                               {formatDate(hit.timestamp)}
                             </td>
                             <td className="px-4 py-2">
                               <IpAddress ip={hit.client_ip} />
                             </td>
                             <td className="px-4 py-2">
-                              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{hit.trap_path}</code>
+                              <code className="text-xs bg-muted px-1.5 py-0.5 rounded break-all">{hit.trap_path}</code>
                             </td>
                             <td className="px-4 py-2 text-xs hidden md:table-cell">{hit.request_method || '-'}</td>
                             <td className="px-4 py-2 text-xs hidden md:table-cell">

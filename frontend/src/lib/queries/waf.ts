@@ -143,3 +143,41 @@ export function useBlockedIpMap() {
 }
 
 const EMPTY_BLOCKED: Record<string, BlockedIp> = {}
+
+/** GET /api/waf/attack-status. */
+export interface AttackStatus {
+  /** attack: threat events reached the under-attack rate in the last 5 minutes.
+   *  suspected: an AI agent was seen in the last 30 minutes and isn't blocked. */
+  level: 'attack' | 'suspected' | 'none'
+  attack: {
+    peak_events_per_minute: number
+    peak_at: string | null
+    category: string
+    /** The category in words ("SQL injection"). */
+    category_text: string
+    source_ips: string[]
+  } | null
+  /** Up to 5, confirmed first. */
+  agents: {
+    ip: string
+    verdict: 'suspected' | 'confirmed'
+    score: number
+    host: string | null
+    country_code: string | null
+    last_seen: string | null
+    /** On the never-ban list: the operator's own test runner. */
+    allowlisted: boolean
+  }[]
+  agent_count: number
+}
+
+/** Is there an attack right now? Asked every 30 seconds while the page is in view. */
+export function useAttackStatus() {
+  return useQuery({
+    queryKey: wafKeys.attackStatus(),
+    queryFn: async () => (await api.get<AttackStatus>('/api/waf/attack-status')).data,
+    refetchInterval: 30_000,
+    staleTime: 15_000,
+    retry: false,
+  })
+}

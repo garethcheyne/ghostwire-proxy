@@ -66,9 +66,24 @@ interface NotificationType {
 
 const notificationTypes: NotificationType[] = [
   {
+    key: 'under_attack',
+    label: 'Under Attack',
+    description:
+      'Threat events across your sites reach 60 a minute. Sent at most once every 15 minutes.',
+    icon: '🚨',
+  },
+  {
+    key: 'agent_detected',
+    label: 'AI Agent Detected',
+    description:
+      'A suspected attack: an IP is first detected as an AI agent, and again when it is confirmed.',
+    icon: '🤖',
+  },
+  {
     key: 'threat_detected',
     label: 'Threat Detected',
-    description: 'WAF blocks, honeypot hits, and suspicious activity',
+    description:
+      'A high or critical WAF or honeypot event from a new IP. At most once per IP a day and once every 15 minutes overall; the rest are counted into the next alert.',
     icon: '🛡️',
   },
   {

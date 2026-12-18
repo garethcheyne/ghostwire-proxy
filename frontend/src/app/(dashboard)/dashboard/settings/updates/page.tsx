@@ -468,7 +468,7 @@ export default function UpdatesPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <StatCard
                 title="Current Version"
                 value={<span className="font-mono">{appInfo?.current_version}</span>}
@@ -676,13 +676,13 @@ export default function UpdatesPage() {
           {baseImages.map((image) => (
             <div
               key={image.container}
-              className="flex items-center justify-between p-4 rounded-lg border border-border"
+              className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-lg border border-border"
             >
-              <div className="flex items-center gap-3">
-                <Shield className="h-5 w-5 text-muted-foreground" />
-                <div>
+              <div className="flex min-w-0 items-center gap-3">
+                <Shield className="h-5 w-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
                   <p className="font-medium capitalize">{image.container}</p>
-                  <p className="text-sm text-muted-foreground font-mono">
+                  <p className="text-sm text-muted-foreground font-mono break-all">
                     {image.image}
                   </p>
                 </div>
@@ -703,7 +703,7 @@ export default function UpdatesPage() {
                 </Button>
               ) : image.container === 'nginx' && openAdvisoriesFor(cveStatus, ['nginx', 'openresty']).length > 0 ? (
                 // The digest check only says nobody re-pushed this tag; it says nothing about CVEs in it.
-                <span className="text-sm text-yellow-700 dark:text-yellow-400 flex items-center gap-1 text-right">
+                <span className="text-sm text-yellow-700 dark:text-yellow-400 flex items-center gap-1 sm:text-right">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Tag current, {openAdvisoriesFor(cveStatus, ['nginx', 'openresty']).length} open CVEs (see Security Advisories)
                 </span>

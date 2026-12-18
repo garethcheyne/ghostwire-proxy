@@ -61,7 +61,7 @@ export function TrafficTab({
   return (
     <div className="space-y-6">
       {/* HTTP Methods & Hourly Distribution */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-border bg-card p-6">
           <h3 className="font-semibold mb-4">HTTP Methods</h3>
           <ResponsiveContainer width="100%" height={220}>
@@ -166,7 +166,7 @@ export function TrafficTab({
       </div>
 
       {/* Pages, Referrers, Browsers */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="rounded-xl border border-border bg-card p-6">
           <div className="flex items-center gap-2 mb-4">
             <FileText className="h-5 w-5 text-muted-foreground" />
@@ -232,7 +232,7 @@ export function TrafficTab({
       </div>
 
       {/* Top IPs and Countries */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-border bg-card p-6">
           <h3 className="font-semibold mb-4">Top IP Addresses</h3>
           <div className="space-y-2">

@@ -279,7 +279,7 @@ export default function BackupsPage() {
         description="Create and manage backups of your Ghostwire Proxy configuration"
         actions={
           <>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -382,7 +382,7 @@ export default function BackupsPage() {
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Includes
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground hidden md:table-cell">
                   Date
                 </th>
                 <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -397,7 +397,9 @@ export default function BackupsPage() {
                     {getStatusIcon(backup.status)}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="font-mono text-sm">{backup.filename}</span>
+                    <span className="font-mono text-sm break-all">{backup.filename}</span>
+                    {/* Phones: the date sits under the file name (its own column is hidden below md). */}
+                    <div className="text-xs text-muted-foreground md:hidden">{formatDate(backup.created_at)}</div>
                   </td>
                   <td className="px-4 py-3 text-sm hidden md:table-cell">
                     {formatBytes(backup.file_size)}
@@ -437,7 +439,7 @@ export default function BackupsPage() {
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-sm text-muted-foreground">
+                  <td className="px-4 py-3 text-sm text-muted-foreground hidden md:table-cell">
                     {formatDate(backup.created_at)}
                   </td>
                   <td className="px-4 py-3 text-right">
