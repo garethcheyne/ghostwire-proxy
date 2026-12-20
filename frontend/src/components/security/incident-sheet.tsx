@@ -1,6 +1,7 @@
 'use client'
 
-import { ShieldAlert } from 'lucide-react'
+import Link from 'next/link'
+import { Ban, ShieldAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -188,6 +189,11 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
           <p>
             {d.as_name ?? 'Unknown network'} {d.asn && <span className="text-muted-foreground">({d.asn})</span>}
           </p>
+          {d.asn && (
+            <Link href={`/dashboard/rules?tab=networks&asn=${encodeURIComponent(d.asn)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+              <Ban className="h-3.5 w-3.5" /> Ban this network
+            </Link>
+          )}
           <p className="text-muted-foreground">
             {[d.country_name, d.is_datacenter ? 'data centre' : null, d.reverse_dns].filter(Boolean).join(' · ')}
           </p>

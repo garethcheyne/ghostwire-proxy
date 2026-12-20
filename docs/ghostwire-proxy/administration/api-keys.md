@@ -37,7 +37,7 @@ curl -H "Authorization: Bearer gwp_xxxxxxxxxx_..." https://proxy.example.com/api
 | `write:upstreams` | Adding, changing, removing and health-checking individual upstream servers. |
 | `write:certificates` | Requesting, uploading, renewing and deleting TLS certificates. |
 | `write:access` | Changing access lists and auth walls. |
-| `write:security` | Changing WAF rules and thresholds, threat-actor blocks, rate limits, GeoIP rules, known IPs, honeypot traps and security presets. |
+| `write:security` | Changing WAF rules and thresholds, threat-actor blocks, rate limits, GeoIP rules, banned networks, known IPs, honeypot traps and security presets. |
 | `write:nginx` | Running `nginx -t`, and regenerating/reloading the OpenResty config. |
 | `admin` | Everything above plus settings, DNS providers, firewall connectors, alerts, reports, backups (list/create), system maintenance, and reading update/container status. |
 

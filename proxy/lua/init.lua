@@ -352,6 +352,7 @@ end
 function _M.reload_all_rules()
     _M.load_waf_rules()
     _M.load_blocked_ips()
+    _M.load_banned_networks()
     _M.load_geoip_rules()
     _M.load_rate_limit_rules()
     _M.load_trusted_ips()
@@ -416,6 +417,122 @@ function _M.is_blocked(ip)
         blocked_ver, blocked_set = ver, set
     end
     return blocked_set[ip] == true
+end
+
+-- ============================================================================
+-- Banned networks (ASNs): the API's network_bans, enforced by agent_detect.access()
+-- ============================================================================
+
+--- Fetch the banned networks: {"asns": [15169, ...], "db_version": "<when the ASN
+--- database last changed>"}. Stored with a version stamp, like the blocked IPs.
+function _M.load_banned_networks()
+    local http = require "resty.http"
+    local httpc = http.new()
+    httpc:set_timeout(5000)
+
+    local res, err = httpc:request_uri(_M.config.api_url .. "/api/internal/banned-asns", {
+        method = "GET",
+        headers = {
+            ["Content-Type"] = "application/json",
+            ["X-Internal-Auth"] = _M.config.internal_auth_token,
+        },
+    })
+    if not res then
+        ngx.log(ngx.ERR, "Failed to fetch banned networks: ", err)
+        return false
+    end
+    if res.status == 200 then
+        config_cache:set("banned_asns", res.body, _M.config.rule_reload_interval * 2)
+        config_cache:set("banned_asns_ver", ngx.now(), _M.config.rule_reload_interval * 2)
+        return true
+    end
+    return false
+end
+
+-- Per worker: the banned set (rebuilt only when a new list is stored) and the ASN
+-- database, opened once and reopened when the API reports a newer file (monthly).
+local ASN_DB_PATH = "/data/geoip/dbip-asn-lite.mmdb"
+local ASN_RETRY_INTERVAL = 60  -- seconds between attempts while the file is missing
+local banned_net_ver, banned_net_set, banned_net_db = nil, {}, nil
+local asn_open_ver, asn_ready, asn_last_attempt = nil, false, 0
+local asn_lru = nil
+
+local function banned_networks()
+    local ver = config_cache and config_cache:get("banned_asns_ver")
+    if ver == nil then
+        -- Nothing loaded (or it expired with the API down): nothing to enforce.
+        banned_net_ver, banned_net_set, banned_net_db = nil, {}, nil
+        return banned_net_set, nil
+    end
+    if ver ~= banned_net_ver then
+        local set, db_version = {}, nil
+        local ok, data = pcall(cjson.decode, config_cache:get("banned_asns") or "{}")
+        if ok and type(data) == "table" then
+            if type(data.asns) == "table" then
+                for _, asn in ipairs(data.asns) do
+                    local n = tonumber(asn)
+                    if n then set[n] = true end
+                end
+            end
+            if type(data.db_version) == "string" then db_version = data.db_version end
+        end
+        banned_net_ver, banned_net_set, banned_net_db = ver, set, db_version
+    end
+    return banned_net_set, banned_net_db
+end
+
+-- Opens the ASN database as the "asn" profile of resty.maxminddb, beside the country
+-- one ("country"; geoip.lua names its profile for that reason).
+local function open_asn_db(version)
+    if asn_ready and version == asn_open_ver then return true end
+    local now = ngx.now()
+    if not asn_ready and now - asn_last_attempt < ASN_RETRY_INTERVAL and version == asn_open_ver then
+        return false
+    end
+    asn_last_attempt, asn_open_ver = now, version
+    local ok, geo = pcall(require, "resty.maxminddb")
+    if not ok then return false end
+    local file = io.open(ASN_DB_PATH, "r")
+    if not file then
+        asn_ready = false
+        return false
+    end
+    file:close()
+    local init_ok, ready, err = pcall(geo.init, { asn = ASN_DB_PATH })
+    if not init_ok or not ready then
+        ngx.log(ngx.WARN, "ASN database init failed: ", tostring(err or ready))
+        asn_ready = false
+        return false
+    end
+    _M.asn_db = geo
+    asn_ready = true
+    asn_lru = nil  -- a new database: forget the old answers
+    return true
+end
+
+--- The AS number announcing `ip`, or nil. Cached per worker for an hour.
+function _M.asn_of(ip)
+    if not ip or not _M.asn_db then return nil end
+    if not asn_lru then
+        local lrucache = require "resty.lrucache"
+        asn_lru = lrucache.new(20000)
+    end
+    local cached = asn_lru:get(ip)
+    if cached ~= nil then return cached or nil end
+    local ok, record = pcall(_M.asn_db.lookup, ip, nil, "asn")
+    local asn = ok and type(record) == "table" and tonumber(record.autonomous_system_number) or nil
+    asn_lru:set(ip, asn or false, 3600)
+    return asn
+end
+
+--- Is `ip` on a banned network? Returns (banned, asn). Costs one table check while no
+--- network is banned; otherwise a cached database lookup.
+function _M.is_network_banned(ip)
+    local set, db_version = banned_networks()
+    if not ip or next(set) == nil then return false, nil end
+    if not open_asn_db(db_version) then return false, nil end
+    local asn = _M.asn_of(ip)
+    return asn ~= nil and set[asn] == true, asn
 end
 
 --- Get blocked IPs from shared dict.

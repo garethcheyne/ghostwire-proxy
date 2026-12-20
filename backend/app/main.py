@@ -446,6 +446,7 @@ async def lifespan(app: FastAPI):
 
     # Send automatic bans to the connected firewalls as they happen
     from app.services.firewall_service import sync_blocklist, wait_for_push_request
+    from app.services.network_ban import sync_cloudflare as sync_network_bans
 
     async def firewall_push_loop():
         """Push pending firewall bans: the moment one is committed, and every minute.
@@ -460,8 +461,14 @@ async def lifespan(app: FastAPI):
             try:
                 async with job("firewall-push"), AsyncSessionLocal() as session:
                     result = await sync_blocklist(session, notify=False)
+                    # Banned networks to Cloudflare: only calls it when the list has changed.
+                    networks = await sync_network_bans(session)
                 if result["synced"] or result["failed"]:
                     logger.info("Firewall push: %d pushed, %d failed", result["synced"], result["failed"])
+                if networks["synced"] or networks["failed"]:
+                    logger.info(
+                        "Banned networks: %d firewalls updated, %d failed", networks["synced"], networks["failed"]
+                    )
             except asyncio.CancelledError:
                 logger.info("Firewall push task cancelled")
                 break
@@ -513,19 +520,21 @@ async def lifespan(app: FastAPI):
         from app.services.geoip_service import get_db_info, update_database
 
         async def check_and_update():
+            # The country database, and the ASN one banned networks need (network_ban).
             now = datetime.now(UTC)
-            info = get_db_info()
-            if not info["installed"]:
-                logger.info("GeoIP database not found, downloading...")
-                result = await update_database()
-                logger.info(f"GeoIP auto-update: {result['status']} - {result['message']}")
-            elif info["last_modified"]:
-                last_mod = datetime.fromisoformat(info["last_modified"])
-                # If DB is older than 35 days, update it
-                if (now - last_mod).days > 35:
-                    logger.info("GeoIP database is outdated, updating...")
-                    result = await update_database()
-                    logger.info(f"GeoIP auto-update: {result['status']} - {result['message']}")
+            for which in ("country", "asn"):
+                info = get_db_info(which)
+                if not info["installed"]:
+                    logger.info(f"GeoIP {which} database not found, downloading...")
+                    result = await update_database(which)
+                    logger.info(f"GeoIP auto-update ({which}): {result['status']} - {result['message']}")
+                elif info["last_modified"]:
+                    last_mod = datetime.fromisoformat(info["last_modified"])
+                    # If DB is older than 35 days, update it
+                    if (now - last_mod).days > 35:
+                        logger.info(f"GeoIP {which} database is outdated, updating...")
+                        result = await update_database(which)
+                        logger.info(f"GeoIP auto-update ({which}): {result['status']} - {result['message']}")
 
         # Run an initial check immediately on startup so that fresh deployments
         # don't have to wait 24h for the first download (which causes nginx to

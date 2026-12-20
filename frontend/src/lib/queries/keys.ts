@@ -121,6 +121,13 @@ export const knownIpKeys = {
 }
 
 /** The Security page: GET /api/security/overview, /incidents and /incidents/detail. */
+export const networkBanKeys = {
+  all: ['network-bans'] as const,
+  list: () => [...networkBanKeys.all, 'list'] as const,
+  suggestions: () => [...networkBanKeys.all, 'suggestions'] as const,
+  lookup: (q: string) => [...networkBanKeys.all, 'lookup', q] as const,
+}
+
 export const securityKeys = {
   all: ['security'] as const,
   overview: (period: string) => [...securityKeys.all, 'overview', period] as const,

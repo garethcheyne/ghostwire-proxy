@@ -21,6 +21,7 @@ from app.api.routes import (
     known_ips,
     mcp,
     mfa,
+    network_bans,
     presets,
     proxy_host_groups,
     proxy_hosts,
@@ -77,6 +78,7 @@ router.include_router(honeypot.router, prefix="/honeypot", tags=["Honeypot"])
 router.include_router(agent_detection.router, prefix="/agent-detection", tags=["Agent Detection"])
 router.include_router(search.router, prefix="/search", tags=["Search"])
 router.include_router(known_ips.router, prefix="/known-ips", tags=["Known IPs"])
+router.include_router(network_bans.router, prefix="/network-bans", tags=["Network Bans"])
 router.include_router(reports.router, prefix="/reports", tags=["Reports"])
 router.include_router(containers.router, prefix="/containers", tags=["Container Security"])
 

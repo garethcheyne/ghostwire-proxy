@@ -64,6 +64,8 @@ class TestRequiredScope:
             ("PUT", "/api/access-lists/x", "write:access"),
             ("POST", "/api/auth-walls/x/users", "write:access"),
             ("POST", "/api/waf/rules", "write:security"),
+            ("POST", "/api/network-bans/", "write:security"),
+            ("GET", "/api/network-bans/suggestions", "read"),
             ("GET", "/api/traffic/stats", "read"),
             ("GET", "/api/audit-logs/", "read"),
             ("PUT", "/api/settings/x", "admin"),

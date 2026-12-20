@@ -408,6 +408,11 @@ function _M.access()
         ngx.ctx.gw_blocked = true
         return ngx.exit(403)
     end
+    -- A banned network (ASN): every address it announces gets the same 403.
+    if init.is_network_banned and init.is_network_banned(ip) then
+        ngx.ctx.gw_blocked = true
+        return ngx.exit(403)
+    end
 
     local cfg = get_config()
     if not cfg or not cfg.agentdef_enabled then return end

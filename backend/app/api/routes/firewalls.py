@@ -404,6 +404,17 @@ async def sync_blocklist(
             entry.error_message = error_msg or "Push failed (unknown error)"
             errors += 1
 
+    # Banned networks: Cloudflare matches on ASN, so its rule carries them too (network_ban).
+    networks = None
+    if connector.connector_type == "cloudflare":
+        from app.services.network_ban import banned_asns
+
+        asns = await banned_asns(db)
+        ok, detail = await instance.sync_asns(asns)
+        if ok:
+            connector.asn_synced = ",".join(str(a) for a in asns)
+        networks = {"banned": len(asns), "synced": ok, "detail": detail}
+
     connector.last_sync_at = datetime.now(UTC)
     await db.commit()
     await cache_delete_prefix("firewalls:")
@@ -414,6 +425,7 @@ async def sync_blocklist(
         "skipped": skipped,
         "total": len(entries),
         "firewall_rule": rule_status,
+        "networks": networks,
     }
 
 

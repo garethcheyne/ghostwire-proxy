@@ -21,6 +21,9 @@ class FirewallConnector(Base):
     address_list_name = Column(String(100), nullable=True)  # RouterOS address list name
     enabled = Column(Boolean, default=True, nullable=False)
     last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    # The banned networks (ASNs, comma-separated) this firewall last took, so the firewall-push
+    # task only calls it when the list has changed. NULL: never sent. Cloudflare only.
+    asn_synced = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 

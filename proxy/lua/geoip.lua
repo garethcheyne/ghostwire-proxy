@@ -15,7 +15,9 @@ function _M.lookup(ip)
         end
     end
 
-    local ok, result = pcall(init.geoip_db.lookup, ip)
+    -- Named: the ASN database is a second profile of the same module (init.lua), and an
+    -- unnamed lookup takes whichever profile comes first.
+    local ok, result = pcall(init.geoip_db.lookup, ip, nil, "country")
 
     if not ok or not result then
         return nil

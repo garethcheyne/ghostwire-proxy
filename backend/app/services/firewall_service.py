@@ -124,6 +124,10 @@ class BaseFirewallConnector:
     async def remove_from_blocklist(self, ip: str) -> bool:
         raise NotImplementedError
 
+    async def sync_asns(self, asns: list[int]) -> tuple[bool, str]:
+        """Set the banned networks (ASNs). Only firewalls that can match on ASN have it."""
+        return False, f"{self.connector.connector_type} firewalls can't ban networks"
+
     async def get_blocklist(self) -> list[str]:
         raise NotImplementedError
 
@@ -998,14 +1002,36 @@ class CloudflareConnector(BaseFirewallConnector):
         )["result"]
         return [r for r in rows if r.get("ip") == item]
 
-    async def _ensure_rules(self, c: httpx.AsyncClient, zones: list[dict]) -> list[dict]:
-        """Make every zone's RULE_NAME rule block the list; returns a finding per zone."""
+    # The clause banned networks add to the rule (network_ban). Always the last "or" part,
+    # written and rewritten only by Ghostwire, so it can be found and replaced.
+    _ASN_CLAUSE = re.compile(r"\s+or\s+\(ip\.src\.asnum in \{[\d ]*\}\)")
+
+    def _expression(self, current: str | None, asns: list[int] | None) -> str:
+        """The rule's expression: ``current`` (whatever else it blocks is kept) with the list
+        check added if missing, and the ASN clause set to ``asns`` (None: left as it is)."""
         check = f"(ip.src in ${self._list_name()})"
+        expression = current or check
+        if asns is not None:
+            expression = self._ASN_CLAUSE.sub("", expression)
+        if f"${self._list_name()}" not in expression:
+            expression = f"({expression}) or {check}"
+        if asns:
+            expression += f" or (ip.src.asnum in {{{' '.join(str(a) for a in sorted(set(asns)))}}})"
+        return expression
+
+    async def _ensure_rules(self, c: httpx.AsyncClient, zones: list[dict], asns: list[int] | None = None) -> list[dict]:
+        """Make every zone's RULE_NAME rule block the list (and, given ``asns``, those
+        networks); returns a finding per zone."""
         findings = []
         for zone in zones:
             base = f"/zones/{zone['id']}/rulesets"
             resp = await c.get(f"{base}/phases/http_request_firewall_custom/entrypoint")
-            rule_body = {"description": self.RULE_NAME, "action": "block", "expression": check, "enabled": True}
+            rule_body = {
+                "description": self.RULE_NAME,
+                "action": "block",
+                "expression": self._expression(None, asns),
+                "enabled": True,
+            }
             if resp.status_code == 404:
                 self._ok(
                     await c.put(f"{base}/phases/http_request_firewall_custom/entrypoint", json={"rules": [rule_body]})
@@ -1017,19 +1043,31 @@ class CloudflareConnector(BaseFirewallConnector):
             if rule is None:
                 self._ok(await c.post(f"{base}/{ruleset['id']}/rules", json=rule_body))
                 findings.append({"item": zone["name"], "status": "ok", "detail": f"Created rule '{self.RULE_NAME}'"})
-            elif f"${self._list_name()}" not in rule.get("expression", ""):
-                rule_body["expression"] = f"({rule['expression']}) or {check}"
+                continue
+            current = rule.get("expression", "")
+            wanted = self._expression(current, asns)
+            if wanted != current:
+                rule_body["expression"] = wanted
                 rule_body["enabled"] = rule.get("enabled", True)
                 self._ok(await c.patch(f"{base}/{ruleset['id']}/rules/{rule['id']}", json=rule_body))
-                findings.append(
-                    {"item": zone["name"], "status": "ok", "detail": f"Added the list to rule '{self.RULE_NAME}'"}
-                )
+                findings.append({"item": zone["name"], "status": "ok", "detail": f"Updated rule '{self.RULE_NAME}'"})
             else:
                 state = "ok" if rule.get("enabled", True) else "warning"
                 detail = f"Rule '{self.RULE_NAME}' blocks the list" + ("" if state == "ok" else " but is turned off")
                 findings.append({"item": zone["name"], "status": state, "detail": detail})
         self._rules_checked = True
         return findings
+
+    async def sync_asns(self, asns: list[int]) -> tuple[bool, str]:
+        """Set the banned networks in every zone's rule (network_ban.sync_cloudflare)."""
+        try:
+            async with await self._client() as c:
+                zones = await self._zones(c)
+                await self._get_list_id(c)  # the rule names the list, which must exist
+                findings = await self._ensure_rules(c, zones, asns)
+        except Exception as e:
+            return False, str(e)
+        return True, "; ".join(f"{f['item']}: {f['detail']}" for f in findings)
 
     async def _prepare(self, c: httpx.AsyncClient) -> None:
         if not self._rules_checked:

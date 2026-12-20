@@ -99,7 +99,11 @@ _RULES: list[tuple[set[str] | None, re.Pattern, str]] = [
     (None, re.compile(r"^/api/proxy-hosts(/|$)"), "_write:proxy-hosts"),
     (None, re.compile(r"^/api/certificates(/|$)"), "_write:certificates"),
     (None, re.compile(r"^/api/(access-lists|auth-walls)(/|$)"), "_write:access"),
-    (None, re.compile(r"^/api/(waf|rate-limits|geoip|known-ips|honeypot|presets)(/|$)"), "_write:security"),
+    (
+        None,
+        re.compile(r"^/api/(waf|rate-limits|geoip|known-ips|network-bans|honeypot|presets)(/|$)"),
+        "_write:security",
+    ),
     # Read-only areas.
     (_READ_METHODS, re.compile(r"^/api/(traffic|analytics|search|audit-logs)(/|$)"), READ),
     (_READ_METHODS, re.compile(r"^/api/reports/hosts/[^/]+/?$"), READ),

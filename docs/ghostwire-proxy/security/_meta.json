@@ -14,6 +14,9 @@
   "geoip": {
     "title": "GeoIP Blocking"
   },
+  "network-bans": {
+    "title": "Banned Networks"
+  },
   "rate-limits": {
     "title": "Rate Limiting"
   },

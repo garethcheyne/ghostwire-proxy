@@ -325,6 +325,18 @@ async def get_trusted_ips(
         return []
 
 
+@router.get("/banned-asns")
+async def get_banned_asns(
+    db: AsyncSession = Depends(get_db),
+):
+    """Banned networks for Lua to cache: the AS numbers, and when the ASN database last
+    changed (the proxy reopens it when that moves). agent_detect.access() enforces them."""
+    from app.services.geoip_service import asn_db_version
+    from app.services.network_ban import banned_asns
+
+    return {"asns": await banned_asns(db), "db_version": asn_db_version()}
+
+
 @router.get("/lan-gateways")
 async def get_lan_gateways(
     db: AsyncSession = Depends(get_db),

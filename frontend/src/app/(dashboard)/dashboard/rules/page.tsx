@@ -28,6 +28,7 @@ import {
   Timer,
   Globe,
   AlertTriangle,
+  Network,
 } from 'lucide-react'
 import api from '@/lib/api'
 import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
@@ -50,8 +51,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { NetworkBansTab } from '@/components/rules/network-bans-tab'
 
-type TabType = 'waf' | 'geoip' | 'rate-limits' | 'presets'
+type TabType = 'waf' | 'geoip' | 'networks' | 'rate-limits' | 'presets'
 
 // ═══════════════════════════════════════════════════════════════
 // INTERFACES
@@ -176,12 +178,13 @@ const presetCategoryConfig: Record<string, { label: string; icon: React.Componen
 
 export default function RulesPage() {
   const confirm = useConfirm()
-  // ?tab=geoip|rate-limits|presets opens that tab (old /dashboard/geoip etc. redirect here).
+  // ?tab=geoip|networks|rate-limits|presets opens that tab (old /dashboard/geoip etc. redirect here);
+  // ?asn= prefills the Networks tab's form (an incident's "Ban network").
   const searchParams = useSearchParams()
   const requestedTab = searchParams.get('tab')
   const highlightId = searchParams.get('highlight')
   const [activeTab, setActiveTab] = useState<TabType>(
-    (['waf', 'geoip', 'rate-limits', 'presets'] as const).find((t) => t === requestedTab) ?? 'waf'
+    (['waf', 'geoip', 'networks', 'rate-limits', 'presets'] as const).find((t) => t === requestedTab) ?? 'waf'
   )
   // Every host (not the API's default first 50), from the shared React Query cache.
   const { data: hosts = [] } = useAllProxyHosts()
@@ -637,7 +640,7 @@ export default function RulesPage() {
         description="Configure WAF, GeoIP blocking, rate limiting, and security presets"
         actions={
           <>
-            {activeTab !== 'presets' && (
+            {activeTab !== 'presets' && activeTab !== 'networks' && (
               <Button
                 onClick={() => {
                   if (activeTab === 'waf') handleCreateWaf()
@@ -661,6 +664,7 @@ export default function RulesPage() {
           {[
             { key: 'waf', label: 'WAF Rules', icon: ShieldAlert },
             { key: 'geoip', label: 'GeoIP', icon: Map },
+            { key: 'networks', label: 'Networks', icon: Network },
             { key: 'rate-limits', label: 'Rate Limits', icon: Gauge },
             { key: 'presets', label: 'Presets', icon: Sparkles },
           ].map(tab => {
@@ -679,11 +683,14 @@ export default function RulesPage() {
         <ContentSkeleton rows={5} />
       ) : loadError ? (
         <LoadError
-          what={activeTab === 'waf' ? 'WAF rules' : activeTab === 'geoip' ? 'GeoIP rules' : activeTab === 'rate-limits' ? 'rate limits' : 'presets'}
+          what={activeTab === 'waf' ? 'WAF rules' : activeTab === 'geoip' ? 'GeoIP rules' : activeTab === 'rate-limits' ? 'rate limits' : activeTab === 'networks' ? 'rules' : 'presets'}
           onRetry={fetchData}
         />
       ) : (
         <>
+          {/* ════════════════ NETWORKS TAB ════════════════ */}
+          {activeTab === 'networks' && <NetworkBansTab initial={searchParams.get('asn') ?? ''} />}
+
           {/* ════════════════ WAF TAB ════════════════ */}
           {activeTab === 'waf' && (
             <div className="space-y-4">
