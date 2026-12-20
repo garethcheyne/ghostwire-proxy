@@ -48,6 +48,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { HostConfigPanel } from '@/components/proxy-hosts/host-config-panel'
+import { EdgeBadge, EdgeSettings } from '@/components/proxy-hosts/edge-settings'
+import { coveringDomain, useEdgeDomains, type EdgeDomain } from '@/lib/queries/edge'
 import {
   BackendsSection,
   LoadBalancedBadge,
@@ -97,6 +99,8 @@ interface FormData {
   proxy_buffer_size: string
   proxy_buffers: string
   cdn_provider: 'none' | 'cloudflare' | 'imperva' | 'generic'
+  origin_lock: boolean
+  origin_lock_allow_lan: boolean
   proxy_connect_timeout: number
   proxy_send_timeout: number
   proxy_read_timeout: number
@@ -154,6 +158,8 @@ const defaultFormData: FormData = {
   proxy_buffer_size: '4k',
   proxy_buffers: '8 4k',
   cdn_provider: 'none',
+  origin_lock: false,
+  origin_lock_allow_lan: true,
   proxy_connect_timeout: 60,
   proxy_send_timeout: 60,
   proxy_read_timeout: 60,
@@ -233,6 +239,18 @@ export default function ProxyHostsPage() {
 
   // Form state
   const [formData, setFormData] = useState<FormData>(defaultFormData)
+  // A new host takes its domain's edge defaults (Domains page) until the CDN settings are changed by hand.
+  const [edgeTouched, setEdgeTouched] = useState(false)
+  const { data: edgeDomains = [] } = useEdgeDomains()
+  const edgeDefaults: EdgeDomain | null =
+    !editingHost && !edgeTouched ? coveringDomain(formData.domain_names, edgeDomains) : null
+  const withEdgeDefaults = (next: FormData): FormData => {
+    if (editingHost || edgeTouched) return next
+    const d = coveringDomain(next.domain_names, edgeDomains)
+    return d
+      ? { ...next, cdn_provider: d.cdn_provider, origin_lock: d.origin_lock, origin_lock_allow_lan: d.origin_lock_allow_lan }
+      : { ...next, cdn_provider: 'none', origin_lock: false, origin_lock_allow_lan: true }
+  }
   // Single backend vs load-balanced upstream group (and its servers)
   const [backends, setBackends] = useState<BackendsValue>(() => backendsFromHost(null))
   const [domainInput, setDomainInput] = useState('')
@@ -259,6 +277,7 @@ export default function ProxyHostsPage() {
 
   const resetForm = () => {
     setFormData(defaultFormData)
+    setEdgeTouched(false)
     setBackends(backendsFromHost(null))
     setDomainInput('')
     setError('')
@@ -371,6 +390,8 @@ export default function ProxyHostsPage() {
       // ?? 60 keeps these inputs controlled against an API that predates the
       // host-level timeout columns
       cdn_provider: host.cdn_provider ?? 'none',
+      origin_lock: host.origin_lock ?? false,
+      origin_lock_allow_lan: host.origin_lock_allow_lan ?? true,
       proxy_connect_timeout: host.proxy_connect_timeout ?? 60,
       proxy_send_timeout: host.proxy_send_timeout ?? 60,
       proxy_read_timeout: host.proxy_read_timeout ?? 60,
@@ -388,6 +409,7 @@ export default function ProxyHostsPage() {
     setLocations(host.locations || [])
     setBackends(backendsFromHost(host))
     setDomainInput('')
+    setEdgeTouched(true)
     setEditingHost(host)
     setShowDialog(true)
     setActiveTab('details')
@@ -398,19 +420,23 @@ export default function ProxyHostsPage() {
 
   const handleAddDomain = () => {
     if (domainInput.trim() && !formData.domain_names.includes(domainInput.trim())) {
-      setFormData({
-        ...formData,
-        domain_names: [...formData.domain_names, domainInput.trim()],
-      })
+      setFormData(
+        withEdgeDefaults({
+          ...formData,
+          domain_names: [...formData.domain_names, domainInput.trim()],
+        })
+      )
       setDomainInput('')
     }
   }
 
   const handleRemoveDomain = (domain: string) => {
-    setFormData({
-      ...formData,
-      domain_names: formData.domain_names.filter((d) => d !== domain),
-    })
+    setFormData(
+      withEdgeDefaults({
+        ...formData,
+        domain_names: formData.domain_names.filter((d) => d !== domain),
+      })
+    )
   }
 
   const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
@@ -745,6 +771,7 @@ export default function ProxyHostsPage() {
                           </span>
                         )}
                         <LoadBalancedBadge host={host} />
+                        <EdgeBadge host={host} />
                       </div>
                       <a
                         href={`${host.forward_scheme}://${host.forward_host}:${host.forward_port}`}
@@ -1391,36 +1418,22 @@ export default function ProxyHostsPage() {
 
               {activeTab === 'advanced' && (
                 <div className="p-6 space-y-6">
-                  {/* Client IP / CDN */}
+                  {/* Client IP / CDN, and the origin lock */}
                   <div>
-                    <h3 className="text-sm font-medium mb-4">Visitor IP Source</h3>
-                    <div>
-                      <label className="block text-sm mb-1">Front-facing CDN / WAF</label>
-                      <select
-                        value={formData.cdn_provider}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            cdn_provider: e.target.value as FormData['cdn_provider'],
-                          })
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-input bg-background text-sm"
-                      >
-                        <option value="none">None — reached directly</option>
-                        <option value="cloudflare">Cloudflare</option>
-                        <option value="imperva">Imperva / Incapsula</option>
-                        <option value="generic">Other reverse proxy / load balancer</option>
-                      </select>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Tells nginx which header carries the real visitor IP
-                        (<code>CF-Connecting-IP</code> for Cloudflare,{' '}
-                        <code>Incap-Client-IP</code> for Imperva, otherwise{' '}
-                        <code>X-Forwarded-For</code>). Get this wrong and traffic logs,
-                        GeoIP, rate limits and IP blocking all see the CDN&apos;s edge
-                        address instead of the visitor. The header is only trusted from
-                        that provider&apos;s known ranges.
-                      </p>
-                    </div>
+                    <h3 className="text-sm font-medium mb-4">Visitor IP Source &amp; Origin Lock</h3>
+                    <EdgeSettings
+                      value={{
+                        cdn_provider: formData.cdn_provider,
+                        origin_lock: formData.origin_lock,
+                        origin_lock_allow_lan: formData.origin_lock_allow_lan,
+                      }}
+                      onChange={(edge) => {
+                        setEdgeTouched(true)
+                        setFormData({ ...formData, ...edge })
+                      }}
+                      dnsNames={formData.domain_names}
+                      inheritedFrom={edgeDefaults?.domain}
+                    />
                   </div>
 
                   {/* Server Settings */}

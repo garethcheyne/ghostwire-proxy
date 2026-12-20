@@ -135,3 +135,10 @@ export const securityKeys = {
   incidents: (params: Record<string, unknown>) => [...securityKeys.all, 'incidents', params] as const,
   incident: (ip: string, start: string, end: string) => [...securityKeys.all, 'incident', ip, start, end] as const,
 }
+
+export const edgeKeys = {
+  all: ['edge'] as const,
+  providers: () => [...edgeKeys.all, 'providers'] as const,
+  domains: () => [...edgeKeys.all, 'domains'] as const,
+  dns: (names: string[]) => [...edgeKeys.all, 'dns', names] as const,
+}

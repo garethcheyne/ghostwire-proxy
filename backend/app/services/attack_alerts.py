@@ -285,6 +285,7 @@ def _category_text(category: str) -> str:
         "honeypot": "honeypot hits",
         "rate_limit": "rate limit hits",
         "ai_agent": "AI agent activity",
+        "origin_bypass": "requests that went around the CDN",
         "mixed": "mixed attacks",
     }.get(category, category.replace("_", " "))
 

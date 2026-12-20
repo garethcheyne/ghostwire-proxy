@@ -13,6 +13,7 @@ from app.api.routes import (
     config_tools,
     containers,
     dns,
+    edge,
     firewalls,
     geoip,
     honeypot,
@@ -64,6 +65,7 @@ router.include_router(traffic.router, prefix="/traffic", tags=["Traffic"])
 router.include_router(analytics.router, prefix="/analytics", tags=["Analytics"])
 router.include_router(settings.router, prefix="/settings", tags=["Settings"])
 router.include_router(dns.router, tags=["DNS"])
+router.include_router(edge.router, prefix="/edge", tags=["Edge"])
 router.include_router(waf.router, prefix="/waf", tags=["WAF & Threats"])
 router.include_router(firewalls.router, prefix="/firewalls", tags=["Firewalls"])
 router.include_router(security.router, prefix="/security", tags=["Security Reporting"])

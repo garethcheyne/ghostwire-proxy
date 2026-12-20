@@ -11,6 +11,7 @@ from app.models.auth_wall_session import AuthWallSession
 from app.models.backup import Backup, BackupSettings
 from app.models.certificate import Certificate
 from app.models.dns_provider import DnsProvider, DnsZone
+from app.models.edge_domain import EdgeDomain
 from app.models.firewall import FirewallBlocklist, FirewallConnector
 from app.models.honeypot import AbuseIPDBBlacklistEntry, HoneypotHit, HoneypotTrap, IpEnrichment
 from app.models.known_ip import KnownIp
@@ -52,6 +53,7 @@ __all__ = [
     "ContainerMetrics",
     "DnsProvider",
     "DnsZone",
+    "EdgeDomain",
     "FirewallBlocklist",
     "FirewallConnector",
     "GeoipRule",

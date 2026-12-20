@@ -11,4 +11,5 @@ This section covers the core proxy management features of Ghostwire Proxy.
 
 - [Proxy Hosts](./proxy-hosts.md) — Create and configure reverse proxy entries with SSL, load balancing, and advanced routing
 - [SSL Certificates](./certificates.md) — Manage Let's Encrypt and custom SSL certificates
+- [Domains & Origin Lock](./domains.md) — Say what fronts each domain once, and make its hosts only accept traffic from Cloudflare
 - [DNS Providers](./dns.md) — Configure Cloudflare for DNS challenge certificate validation

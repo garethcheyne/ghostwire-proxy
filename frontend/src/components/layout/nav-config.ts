@@ -18,6 +18,7 @@ import {
   BookOpen,
   Bot,
   Radar,
+  GlobeLock,
 } from 'lucide-react'
 import type { NavGroup, NavItem } from '@/components/app-shell'
 
@@ -34,6 +35,8 @@ export const navigation: NavGroup[] = [
     items: [
       { title: 'Hosts', href: '/dashboard/proxy-hosts', icon: Globe },
       { title: 'Certificates', href: '/dashboard/certificates', icon: Shield },
+      // What fronts each domain (CDN) and whether its hosts only accept traffic from it.
+      { title: 'Domains', href: '/dashboard/domains', icon: GlobeLock },
       { title: 'DNS Providers', href: '/dashboard/dns', icon: Cloud },
     ],
   },

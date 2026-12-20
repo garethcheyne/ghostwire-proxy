@@ -93,8 +93,15 @@ class ProxyHost(Base):
 
     # Which CDN/WAF sits in front of this host, if any. Decides which header
     # nginx's real_ip module reads to recover the true visitor IP.
-    # none, cloudflare, imperva, generic
+    # none, cloudflare, imperva, generic (app.core.edge_providers)
     cdn_provider = Column(String(20), default="none", nullable=False)
+
+    # Origin lock: refuse every connection that doesn't come from cdn_provider's
+    # edge, so nobody can reach the host by going straight to the server's IP.
+    # Refused requests are recorded as threat events. allow_lan keeps the local
+    # network (and Docker) able to connect directly.
+    origin_lock = Column(Boolean, default=False, nullable=False)
+    origin_lock_allow_lan = Column(Boolean, default=True, nullable=False)
 
     # Upstream health monitoring
     health_check_enabled = Column(Boolean, default=True, nullable=False)

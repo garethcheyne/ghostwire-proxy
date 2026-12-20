@@ -74,6 +74,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   recon: '#6366f1',
   dos: '#f43f5e',
   blocked_ip: '#6b7280',
+  origin_bypass: '#fb923c',
 }
 
 const statusColors: Record<string, string> = {

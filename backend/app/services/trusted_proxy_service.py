@@ -149,3 +149,23 @@ async def get_ranges(db: AsyncSession) -> dict[str, list[str]]:
     except Exception as e:
         logger.warning(f"Could not read cached trusted proxy ranges: {e}")
     return ranges
+
+
+async def refresh_and_apply_ranges(db: AsyncSession) -> dict[str, int]:
+    """Refresh the ranges and, if any changed, rewrite the nginx config so it uses them.
+
+    The per-host set_real_ip_from lists and the origin lock's geo blocks are written
+    from these ranges; without a rewrite they'd stay as they were until the next host
+    save, and an origin-locked host would refuse a newly added Cloudflare edge range.
+    """
+    before = await get_ranges(db)
+    counts = await refresh_ranges(db)
+    if await get_ranges(db) != before:
+        from app.api.routes.proxy_hosts import validate_and_apply
+
+        ok, msg = await validate_and_apply(db)
+        if ok:
+            logger.info("Edge ranges changed: nginx config rewritten")
+        else:
+            logger.error(f"Edge ranges changed but the nginx config could not be rewritten: {msg}")
+    return counts

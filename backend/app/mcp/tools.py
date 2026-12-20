@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from app.core.edge_providers import CDN_PROVIDERS
 from app.mcp.protocol import McpTool, ToolError, ToolResult
 from app.services.api_key_service import ApiKeyPrincipal
 
@@ -88,8 +89,19 @@ HOST_FIELDS: dict[str, Any] = {
     },
     "cdn_provider": {
         "type": "string",
-        "enum": ["none", "cloudflare", "imperva", "generic"],
-        "description": "CDN/WAF in front of the host; decides which header gives the real visitor IP.",
+        "enum": list(CDN_PROVIDERS),
+        "description": "CDN/WAF in front of the host; decides which header gives the real visitor IP. "
+        "Left out on create, the host takes its domain's edge defaults.",
+    },
+    "origin_lock": {
+        "type": "boolean",
+        "description": "Refuse connections that don't come from cdn_provider's edge (Cloudflare only for now), "
+        "so nobody can reach the host by going straight to the server's IP. Only turn on when the host's DNS "
+        "record is proxied through that CDN, or the site goes offline.",
+    },
+    "origin_lock_allow_lan": {
+        "type": "boolean",
+        "description": "With origin_lock: still let the local network connect directly (default true).",
     },
     "client_max_body_size": {"type": "string", "description": "Max request body, e.g. \"100m\"."},
     "proxy_read_timeout": {

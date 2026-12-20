@@ -15,7 +15,7 @@ from app.services.abuseipdb_report_service import submit_bulk_reports
 from app.services.enrichment_service import backfill_enrichment, cleanup_stale_enrichments, sync_abuseipdb_blacklist
 from app.services.firewall_service import sync_blocklist, wait_for_push_request
 from app.services.network_ban import sync_cloudflare as sync_network_bans
-from app.services.trusted_proxy_service import refresh_ranges
+from app.services.trusted_proxy_service import refresh_and_apply_ranges
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ async def trusted_proxy_refresh_loop():
         heartbeat(job="trusted-proxy-ranges")
         try:
             async with job("trusted-proxy-ranges"), AsyncSessionLocal() as session:
-                await refresh_ranges(session)
+                await refresh_and_apply_ranges(session)
         except asyncio.CancelledError:
             logger.info("Trusted proxy refresh task cancelled")
             break

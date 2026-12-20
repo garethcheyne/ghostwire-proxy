@@ -43,6 +43,7 @@ const categoryColors: Record<string, string> = {
   recon: 'bg-slate-500/10 text-muted-foreground',
   dos: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
   blocked_ip: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  origin_bypass: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
 }
 
 export function createEventColumns(actions: {

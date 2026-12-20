@@ -43,6 +43,8 @@ With **Backends** set to **Single backend**:
 | **Block Exploits** | Enable basic XSS and path traversal blocking |
 | **Client Max Body Size** | Maximum upload size (e.g., `50m` for 50 MB) |
 | **Custom Nginx Config** | Raw nginx directives injected into the server block |
+| **Front-facing CDN / WAF** | What sits in front of the host, so the real visitor IP is used. See [Domains & Origin Lock](./domains.md) |
+| **Only accept traffic from Cloudflare** | Origin lock: refuse anyone who connects straight to the server instead of through Cloudflare. See [Domains & Origin Lock](./domains.md) |
 
 ## Load Balancing
 

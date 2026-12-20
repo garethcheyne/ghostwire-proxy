@@ -50,6 +50,7 @@ CATEGORY_MAP: dict[str, list[int]] = {
     "rce": [15, 21],  # Hacking, Web App Attack
     "scanner": [14, 21],  # Port Scan, Web App Attack
     "honeypot": [15, 21],  # Hacking, Web App Attack
+    "origin_bypass": [14],  # Port Scan: hunting for the server behind the CDN
 }
 DEFAULT_CATEGORIES = [15]  # Hacking - fallback for an unmapped/unknown category
 

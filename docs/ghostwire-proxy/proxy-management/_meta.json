@@ -8,6 +8,9 @@
   "certificates": {
     "title": "SSL Certificates"
   },
+  "domains": {
+    "title": "Domains & Origin Lock"
+  },
   "dns": {
     "title": "DNS Providers"
   }

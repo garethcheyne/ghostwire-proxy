@@ -135,7 +135,11 @@ export interface ProxyHost {
   proxy_buffer_size: string
   proxy_buffers: string
   // Front-facing CDN/WAF, if any: decides which header carries the real client IP
-  cdn_provider: 'none' | 'cloudflare' | 'imperva' | 'generic'
+  cdn_provider: CdnProvider
+  /** Refuse connections that don't come from cdn_provider's edge. */
+  origin_lock: boolean
+  /** With origin_lock: the local network may still connect directly. */
+  origin_lock_allow_lan: boolean
   // Timeouts for the default ("/") location
   proxy_connect_timeout: number
   proxy_send_timeout: number
@@ -375,3 +379,6 @@ export interface DashboardStats {
   blocked_requests: number
   total_traffic_bytes: number
 }
+
+/** A service that can front a host (backend: app.core.edge_providers). */
+export type CdnProvider = 'none' | 'cloudflare' | 'imperva' | 'generic'

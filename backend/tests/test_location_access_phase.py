@@ -14,7 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 from app.models.proxy_host import ProxyHost, ProxyLocation, UpstreamServer
-from app.services.openresty_service import generate_server_block
+from app.services.openresty_service import (
+    generate_edge_origins_config,
+    generate_server_block,
+    set_trusted_proxy_ranges,
+)
+from app.services.trusted_proxy_service import FALLBACK_RANGES
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 
@@ -169,14 +174,39 @@ def _snapshot_hosts():
         ],
         locations=[_location(path="/admin")],
     )
-    return {"walled_custom_locations": walled, "balanced_walled": balanced}
+    # Behind Cloudflare and locked to it: checked by openresty -t together with
+    # _edge_origins.conf, which defines the geo variable it reads.
+    locked = _host(
+        id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        domain_names=["cdn.example.test"],
+        block_exploits=True,
+        cdn_provider="cloudflare",
+        origin_lock=True,
+        origin_lock_allow_lan=True,
+    )
+    return {"walled_custom_locations": walled, "balanced_walled": balanced, "origin_locked": locked}
 
 
-@pytest.mark.parametrize("name", sorted(_snapshot_hosts()))
-def test_server_block_snapshot(name):
-    config = generate_server_block(_snapshot_hosts()[name])
+@pytest.fixture
+def snapshot_ranges():
+    """The bundled Cloudflare snapshot, so the files don't change when Cloudflare's list does."""
+    set_trusted_proxy_ranges({k: list(v) for k, v in FALLBACK_RANGES.items()})
+    yield
+    set_trusted_proxy_ranges({})
+
+
+def _check_snapshot(name: str, config: str) -> None:
     path = SNAPSHOTS / f"{name}.conf"
     if os.environ.get("UPDATE_SNAPSHOTS") == "1" or not path.exists():
         SNAPSHOTS.mkdir(exist_ok=True)
         path.write_text(config, encoding="utf-8", newline="\n")
     assert config == path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", sorted(_snapshot_hosts()))
+def test_server_block_snapshot(name, snapshot_ranges):
+    _check_snapshot(name, generate_server_block(_snapshot_hosts()[name]))
+
+
+def test_edge_origins_snapshot(snapshot_ranges):
+    _check_snapshot("_edge_origins", generate_edge_origins_config())

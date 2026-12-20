@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from app.core.edge_providers import CDN_PROVIDERS, origin_lock_error
 from app.services.load_balancing import (
     HEALTH_CHECK_TYPES,
     LB_METHODS,
@@ -37,7 +38,6 @@ _BARE_HEADER_VALUE_RE = re.compile(r'^[^\s;{}#"\'`\\\x00-\x1f\x7f]{1,512}$')
 _QUOTED_HEADER_VALUE_RE = re.compile(r'^[^"\\\x00-\x1f\x7f]{0,1024}$')
 _ERROR_CODE_RE = re.compile(r'^[3-5]\d\d$')
 _ERROR_PAGE_RE = re.compile(r"^(/[A-Za-z0-9._~/%-]*|https?://[^\s;{}#\"'`$\\\x00-\x1f\x7f]+|@[A-Za-z0-9_]+)$")
-CDN_PROVIDERS = ('none', 'cloudflare', 'imperva', 'generic')
 
 
 def _check_location_path(v: str | None) -> str | None:
@@ -625,6 +625,10 @@ class ProxyHostBase(LoadBalancingSettings):
 
     # Front-facing CDN/WAF, if any: none, cloudflare, imperva, generic
     cdn_provider: str = "none"
+    # Refuse connections that don't come from cdn_provider's edge (and, with
+    # allow_lan, the local network).
+    origin_lock: bool = False
+    origin_lock_allow_lan: bool = True
 
     # Timeouts for the default ("/") location
     proxy_connect_timeout: int = 60
@@ -707,6 +711,15 @@ class ProxyHostBase(LoadBalancingSettings):
     def cdn_provider_ok(cls, v: str) -> str:
         return _check_cdn_provider(v)
 
+    @model_validator(mode='after')
+    def origin_lock_ok(self):
+        # The update schema can't check this alone (the provider may be unchanged);
+        # the route checks the merged values there.
+        error = origin_lock_error(self.cdn_provider, self.origin_lock)
+        if error:
+            raise ValueError(error)
+        return self
+
 
 _DOMAIN_RE = re.compile(r'^(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)*$')
 
@@ -762,6 +775,8 @@ class ProxyHostUpdate(BaseModel):
     proxy_buffers: str | None = None
 
     cdn_provider: str | None = None
+    origin_lock: bool | None = None
+    origin_lock_allow_lan: bool | None = None
 
     proxy_connect_timeout: int | None = None
     proxy_send_timeout: int | None = None
@@ -908,6 +923,8 @@ class ProxyHostResponse(BaseModel):
     proxy_buffers: str
 
     cdn_provider: str
+    origin_lock: bool
+    origin_lock_allow_lan: bool
 
     proxy_connect_timeout: int
     proxy_send_timeout: int

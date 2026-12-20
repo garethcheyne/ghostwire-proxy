@@ -85,7 +85,7 @@ const CATEGORY_OPTIONS = [
   { v: 'sqli', l: 'SQL Injection' }, { v: 'xss', l: 'XSS' }, { v: 'path_traversal', l: 'Path Traversal' },
   { v: 'rce', l: 'RCE' }, { v: 'scanner', l: 'Scanner' }, { v: 'injection', l: 'Injection' },
   { v: 'sensitive_data', l: 'Sensitive Data' }, { v: 'recon', l: 'Recon' }, { v: 'dos', l: 'DoS' },
-  { v: 'blocked_ip', l: 'Blocked IP' },
+  { v: 'blocked_ip', l: 'Blocked IP' }, { v: 'origin_bypass', l: 'Origin bypass' },
 ]
 /** Events per API page (the API's cap); the table pages through them 25 at a time. */
 const EVENTS_PAGE = 200
@@ -102,6 +102,7 @@ const categoryColors: Record<string, string> = {
   path_traversal: 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400',
   rce: 'bg-purple-500/10 text-brand-2',
   scanner: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  origin_bypass: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
 }
 
 export default function ThreatsPage() {

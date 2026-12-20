@@ -13,6 +13,7 @@ from app.api.deps import get_current_admin_user, get_current_user
 from app.core.cache import cache_delete_prefix, cached_json
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.edge_providers import origin_lock_error
 from app.core.files import read_text
 from app.core.utils import get_client_ip
 from app.models.audit_log import AuditLog
@@ -35,7 +36,7 @@ from app.schemas.proxy_host import (
     UpstreamServerUpdate,
     UpstreamServerUpsert,
 )
-from app.services import upstream_lookup
+from app.services import edge_service, upstream_lookup
 from app.services.load_balancing import check_lb_rules
 from app.services.openresty_service import (
     backup_configs,
@@ -237,6 +238,11 @@ async def create_proxy_host(
     _enforce_lb_rules(host_data.lb_method, host_data.upstream_servers or [])
     await _check_group(db, host_data.group_id)
     host = ProxyHost(**host_data.model_dump(exclude={"upstream_servers", "locations"}))
+    # A host that doesn't say what fronts it starts with its domain's edge defaults.
+    if not host_data.model_fields_set & set(edge_service.EDGE_FIELDS):
+        defaults = await edge_service.defaults_for(db, host_data.domain_names)
+        if defaults:
+            edge_service.apply_defaults(host, defaults)
     host.sort_order = await _next_sort_order(db, host_data.group_id)
     db.add(host)
     await db.flush()
@@ -365,6 +371,11 @@ async def update_proxy_host(
             del updates["group_id"]
     for field, value in updates.items():
         setattr(host, field, value)
+
+    # Checked on the merged values: the request may change only one of the two.
+    lock_error = origin_lock_error(host.cdn_provider, host.origin_lock)
+    if lock_error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=lock_error)
 
     if host_data.upstream_servers is not None:
         _enforce_lb_rules(host.lb_method, host_data.upstream_servers)
