@@ -153,6 +153,19 @@ jobs:
         run: |
           docker run --rm -v "$PWD/backend/tests/snapshots:/etc/nginx/conf.d/proxy-hosts:ro" --entrypoint openresty ghostwire-proxy-nginx:ci -t
 
+      # The Lua unit specs, in the image the proxy runs (its resty, cjson, lrucache, maxminddb).
+      # The GeoIP/ASN files only have to exist: the specs stub the database reads.
+      - name: Lua specs
+        run: |
+          mkdir -p /tmp/geoip && touch /tmp/geoip/dbip-asn-lite.mmdb /tmp/geoip/GeoLite2-Country.mmdb
+          for spec in proxy/lua/tests/*_spec.lua; do
+            echo "== $spec"
+            docker run --rm --network none --entrypoint resty \
+              -v "$PWD/proxy/lua:/lua:ro" -v /tmp/geoip:/data/geoip:ro ghostwire-proxy-nginx:ci \
+              --shdict "config_cache 1m" --shdict "agent_cache 1m" --shdict "threat_cache 1m" \
+              "/lua/tests/$(basename "$spec")"
+          done
+
   # ─────────────────────────────────────────────
   # Frontend: lint + build
   # ─────────────────────────────────────────────

@@ -1,4 +1,5 @@
 -- Unit tests for banned networks (ASNs) in init.lua, and geoip.lua naming its database.
+-- CI runs every *_spec.lua in the proxy image (the "Lua specs" step in .github/workflows/ci.yml).
 -- resty.maxminddb is replaced by a stub, so no real database is needed; the ASN file
 -- only has to exist. Run under OpenResty's `resty`:
 --
