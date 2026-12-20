@@ -296,6 +296,10 @@ async def apply_response(
     if actor.current_status == "temp_blocked" and actor.temp_block_until and actor.temp_block_until <= now:
         current_level = 0
 
+    # Only a real escalation is logged and announced: an IP that is already banned sets off
+    # this on each of its later events, and a push per event flooded the phone (and, holding a
+    # database connection per push, exhausted the pool during an attack).
+    escalated = True
     if action == "warn" and current_level < 1:
         actor.current_status = "warned"
         actor.updated_at = now
@@ -333,6 +337,11 @@ async def apply_response(
         if current is not None and current.status == "pending":
             # Pushed to the firewall as soon as this session commits (firewall-push task).
             db.info[PUSH_REQUESTED] = True
+    else:
+        escalated = False
+
+    if not escalated:
+        return
 
     logger.info(f"Threat response: {action} applied to {actor.ip_address} (score: {actor.threat_score})")
 

@@ -1,3 +1,7 @@
+# Every text file is stored with LF (all of them already are); checkouts keep LF too, so a
+# Windows clone with core.autocrlf neither converts nor warns on each commit.
+* text=auto eol=lf
+
 # Files that run inside the Linux images keep LF on every checkout, Windows
 # included: a CRLF shebang makes the container fail with
 # "exec /entrypoint.sh: no such file or directory".

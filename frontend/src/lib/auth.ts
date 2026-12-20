@@ -94,12 +94,18 @@ const auditAuthActivity = createAuthMiddleware(async (ctx) => {
   }
 })
 
+// `next build` loads this module with no environment and no database. Better Auth refuses its
+// default secret, so the build gets a throwaway one; at run time it is always the configured one.
+const BUILDING = process.env.NEXT_PHASE === 'phase-production-build'
+
 export const auth = betterAuth({
   appName: 'Ghostwire Proxy',
-  secret: process.env.BETTER_AUTH_SECRET,
+  secret: process.env.BETTER_AUTH_SECRET || (BUILDING ? crypto.randomUUID() + crypto.randomUUID() : undefined),
   // Optional: without it the address is taken from each request (the UI is often opened both
   // by IP on port 88 and through a domain).
-  baseURL: process.env.BETTER_AUTH_URL || undefined,
+  // Unset at run time on purpose: the origin comes from each request (any LAN name or IP).
+  // The build has no requests, so a placeholder keeps its log free of the 'not set' warning.
+  baseURL: process.env.BETTER_AUTH_URL || (BUILDING ? 'http://localhost:3000' : undefined),
   // Sign-in requests must come from the address the browser is on (or BETTER_AUTH_URL's). Taken
   // from the Host header: behind Docker's port mapping and reverse proxies, request.url is the
   // container's own address (e.g. localhost:3000), not what the browser used.
@@ -115,7 +121,8 @@ export const auth = betterAuth({
     // browsers drop Secure cookies there. The cookie is httpOnly and SameSite=Lax either way.
     useSecureCookies: (process.env.BETTER_AUTH_URL || '').startsWith('https://'),
     // String ids like the API's own rows (the columns have no database default).
-    database: { generateId: () => crypto.randomUUID() },
+    // validateSchema: at build time there is no database to check it against.
+    database: { generateId: () => crypto.randomUUID(), ...(BUILDING ? { validateSchema: false } : {}) },
     // server-wrapper.cjs resolves the client address (forwarding headers count only from
     // trusted proxies) and puts it in X-Real-IP, so a client cannot pick a new address per
     // request to dodge the sign-in rate limit.

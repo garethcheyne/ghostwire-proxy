@@ -29,6 +29,7 @@ Usage:
     await push_service.notify_under_attack(attack_type="DDoS", requests_per_minute=10000)
 """
 
+import asyncio
 import json
 import logging
 
@@ -88,7 +89,10 @@ class PushService:
             return False
 
         try:
-            self.webpush(
+            # pywebpush is blocking HTTP to Apple's or Google's push service: off the event loop,
+            # or every request the API is serving waits for it.
+            await asyncio.to_thread(
+                self.webpush,
                 subscription_info={
                     "endpoint": subscription.endpoint,
                     "keys": {
@@ -163,30 +167,21 @@ class PushService:
         if actions:
             payload["actions"] = actions
 
-        # Use provided session or create new one
-        close_session = False
+        # Read the subscriptions, then give the connection back before sending: a push takes a
+        # network round trip per device, and during an attack dozens are under way at once.
         if db is None:
-            db = AsyncSessionLocal()
-            close_session = True
-
-        try:
+            async with AsyncSessionLocal() as own:
+                subscriptions = await self._get_subscriptions(own)
+        else:
             subscriptions = await self._get_subscriptions(db)
-            if exclude_user_ids:
-                subscriptions = [s for s in subscriptions if s.user_id not in exclude_user_ids]
-            sent = 0
-            failed = 0
+        if exclude_user_ids:
+            subscriptions = [s for s in subscriptions if s.user_id not in exclude_user_ids]
 
-            for sub in subscriptions:
-                if await self._send_to_subscription(sub, payload, urgent=urgent):
-                    sent += 1
-                else:
-                    failed += 1
-
-            return {"sent": sent, "failed": failed, "total": len(subscriptions)}
-
-        finally:
-            if close_session:
-                await db.close()
+        results = await asyncio.gather(
+            *(self._send_to_subscription(sub, payload, urgent=urgent) for sub in subscriptions)
+        )
+        sent = sum(1 for ok in results if ok)
+        return {"sent": sent, "failed": len(results) - sent, "total": len(subscriptions)}
 
     async def notify_user(
         self,
@@ -213,27 +208,16 @@ class PushService:
             },
         }
 
-        close_session = False
+        # As notify_all: the connection goes back before the sends.
         if db is None:
-            db = AsyncSessionLocal()
-            close_session = True
-
-        try:
+            async with AsyncSessionLocal() as own:
+                subscriptions = await self._get_subscriptions(own, user_id)
+        else:
             subscriptions = await self._get_subscriptions(db, user_id)
-            sent = 0
-            failed = 0
 
-            for sub in subscriptions:
-                if await self._send_to_subscription(sub, payload):
-                    sent += 1
-                else:
-                    failed += 1
-
-            return {"sent": sent, "failed": failed, "total": len(subscriptions)}
-
-        finally:
-            if close_session:
-                await db.close()
+        results = await asyncio.gather(*(self._send_to_subscription(sub, payload) for sub in subscriptions))
+        sent = sum(1 for ok in results if ok)
+        return {"sent": sent, "failed": len(results) - sent, "total": len(subscriptions)}
 
     # =========================================================================
     # PRE-BUILT NOTIFICATION TYPES

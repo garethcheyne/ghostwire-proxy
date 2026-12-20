@@ -31,7 +31,8 @@ export async function GET(
   const ext = path.extname(name).toLowerCase()
   const contentType = MIME_TYPES[ext] || 'application/octet-stream'
 
-  const fileBuffer = fs.readFileSync(filePath)
+  // A mounted docs image, read at run time (see lib/docs.ts).
+  const fileBuffer = fs.readFileSync(/* turbopackIgnore: true */ filePath)
   return new NextResponse(fileBuffer, {
     headers: {
       'Content-Type': contentType,

@@ -28,6 +28,10 @@ function getBuildId(): string {
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  // The frontend is its own workspace (Docker builds it from this folder alone). Without this a
+  // local build took the repository root, which has a package.json for Playwright, and warned.
+  turbopack: { root: __dirname },
+  outputFileTracingRoot: __dirname,
   generateBuildId: () => getBuildId(),
   env: {
     APP_VERSION: readVersion(),

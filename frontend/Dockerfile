@@ -54,4 +54,5 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["node", "server-wrapper.cjs"]
+# --trace-warnings: a runtime warning (e.g. MaxListenersExceeded) logs where it came from.
+CMD ["node", "--trace-warnings", "server-wrapper.cjs"]

@@ -8,14 +8,21 @@ import remarkRehype from 'remark-rehype'
 import rehypeRaw from 'rehype-raw'
 import rehypeStringify from 'rehype-stringify'
 
+// The docs are read at run time from a mounted folder (docker-compose: ./docs:/app/docs), never
+// bundled. turbopackIgnore stops the build tracing the whole project for these dynamic paths.
+const exists = (p: string) => fs.existsSync(/* turbopackIgnore: true */ p)
+// A docs section is a folder with a _meta.json or an index.md (a stat call can't be marked as above).
+const isDir = (p: string) => exists(path.join(p, '_meta.json')) || exists(path.join(p, 'index.md'))
+const readText = (p: string) => fs.readFileSync(/* turbopackIgnore: true */ p, 'utf-8')
+
 // Resolve docs directory — works in dev (cwd=frontend) and Docker (volume mount at /app/docs)
 function getDocsRoot(): string {
   const candidates = [
-    path.join(process.cwd(), 'docs', 'ghostwire-proxy'),
-    path.join(process.cwd(), '..', 'docs', 'ghostwire-proxy'),
+    path.join(/* turbopackIgnore: true */ process.cwd(), 'docs', 'ghostwire-proxy'),
+    path.join(/* turbopackIgnore: true */ process.cwd(), '..', 'docs', 'ghostwire-proxy'),
   ]
   for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir
+    if (exists(dir)) return dir
   }
   return candidates[0]
 }
@@ -49,9 +56,9 @@ export interface NavItem {
  */
 function loadMeta(dir: string): Record<string, DocMeta> {
   const metaPath = path.join(dir, '_meta.json')
-  if (!fs.existsSync(metaPath)) return {}
+  if (!exists(metaPath)) return {}
   try {
-    const raw = fs.readFileSync(metaPath, 'utf-8')
+    const raw = readText(metaPath)
     return JSON.parse(raw)
   } catch {
     return {}
@@ -63,14 +70,14 @@ function loadMeta(dir: string): Record<string, DocMeta> {
  */
 export function getNavigation(): NavItem[] {
   const root = getDocsRoot()
-  if (!fs.existsSync(root)) return []
+  if (!exists(root)) return []
 
   const meta = loadMeta(root)
   const items: NavItem[] = []
 
   for (const [key, info] of Object.entries(meta)) {
     const childDir = path.join(root, key)
-    if (fs.existsSync(childDir) && fs.statSync(childDir).isDirectory()) {
+    if (exists(childDir) && isDir(childDir)) {
       const childMeta = loadMeta(childDir)
       const children: NavItem[] = []
 
@@ -88,7 +95,7 @@ export function getNavigation(): NavItem[] {
         icon: info.icon,
         description: info.description,
         children,
-        hasIndex: fs.existsSync(path.join(childDir, 'index.md')),
+        hasIndex: exists(path.join(childDir, 'index.md')),
       })
     }
   }
@@ -244,8 +251,8 @@ export function getDocPage(slug: string[]): DocPage | null {
   }
 
   for (const filePath of candidates) {
-    if (fs.existsSync(filePath)) {
-      const raw = fs.readFileSync(filePath, 'utf-8')
+    if (exists(filePath)) {
+      const raw = readText(filePath)
       const { data, content } = matter(raw)
       // Rewrite image paths before rendering
       // Matches: ./_img/foo.png, _img/foo.png, ../_img/foo.png
@@ -272,7 +279,7 @@ export function getDocPage(slug: string[]): DocPage | null {
  */
 export function getAllDocSlugs(): string[][] {
   const root = getDocsRoot()
-  if (!fs.existsSync(root)) return []
+  if (!exists(root)) return []
 
   const slugs: string[][] = []
   slugs.push([]) // root index
@@ -283,10 +290,10 @@ export function getAllDocSlugs(): string[][] {
       const childDir = path.join(dir, key)
       const childFile = path.join(dir, `${key}.md`)
 
-      if (fs.existsSync(childDir) && fs.statSync(childDir).isDirectory()) {
+      if (exists(childDir) && isDir(childDir)) {
         slugs.push([...prefix, key])
         walk(childDir, [...prefix, key])
-      } else if (fs.existsSync(childFile)) {
+      } else if (exists(childFile)) {
         slugs.push([...prefix, key])
       }
     }
@@ -305,6 +312,6 @@ export function resolveDocImage(imagePath: string): string | null {
   // All images are in the root _img/ directory
   const name = path.basename(imagePath)
   const imgPath = path.join(root, '_img', name)
-  if (fs.existsSync(imgPath)) return imgPath
+  if (exists(imgPath)) return imgPath
   return null
 }

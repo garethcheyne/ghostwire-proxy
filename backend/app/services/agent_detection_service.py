@@ -25,6 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_detection import AgentCapture, AgentDetection, AgentHoneytoken
@@ -298,26 +299,23 @@ async def record_detection(
     now = datetime.now(UTC)
     reasons_json = json.dumps(reasons) if reasons else None
 
+    # An agent's requests arrive in parallel: two "first" events for one IP both found no row
+    # and both inserted, and the second failed on the unique client_ip. Create it if missing
+    # (a no-op when another request just did), then lock it so the merges below take turns.
+    await db.execute(
+        pg_insert(AgentDetection)
+        .values(client_ip=client_ip, verdict=verdict, score=0, first_seen=now)
+        .on_conflict_do_nothing(index_elements=["client_ip"])
+    )
     profile = (
-        await db.execute(select(AgentDetection).where(AgentDetection.client_ip == client_ip))
-    ).scalar_one_or_none()
+        await db.execute(select(AgentDetection).where(AgentDetection.client_ip == client_ip).with_for_update())
+    ).scalar_one()
 
-    if profile is None:
-        profile = AgentDetection(
-            client_ip=client_ip,
-            verdict=verdict,
-            score=score,
-            reasons=reasons_json,
-            ua_families=json.dumps(ua_families) if ua_families else None,
-            first_seen=now,
-        )
-        db.add(profile)
-    else:
-        if verdict == "confirmed" or profile.verdict != "confirmed":
-            profile.verdict = verdict
-        profile.score = max(score, profile.score or 0)
-        profile.reasons = _merged_json_list(profile.reasons, reasons)
-        profile.ua_families = _merged_json_list(profile.ua_families, ua_families)
+    if verdict == "confirmed" or profile.verdict != "confirmed":
+        profile.verdict = verdict
+    profile.score = max(score, profile.score or 0)
+    profile.reasons = _merged_json_list(profile.reasons, reasons)
+    profile.ua_families = _merged_json_list(profile.ua_families, ua_families)
 
     if profile.verdict == "confirmed" and profile.confirmed_at is None:
         profile.confirmed_at = now
