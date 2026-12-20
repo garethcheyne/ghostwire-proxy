@@ -151,12 +151,16 @@ default_gateway_preflight() {
 
 # The API first (it runs the migrations), then the rest: a UI that starts before the API is up
 # answers stale browsers with "Failed to find Server Action".
+# It answers only once the database migrations are done, and one that builds an index on
+# traffic_logs takes a while on a big install: wait up to API_START_TIMEOUT for it.
 app_deploy() {
   docker compose up -d ghostwire-proxy-api
-  if wait_for_url http://localhost:8089/health 60; then
+  info "Waiting for the API (it runs the database migrations first; up to ${API_START_TIMEOUT}s)..."
+  if wait_for_url http://localhost:8089/health "$API_START_TIMEOUT"; then
     ok "The API is up."
   else
-    warn "The API isn't answering after 60s; starting the rest anyway."
+    warn "The API isn't answering after ${API_START_TIMEOUT}s; starting the rest anyway. Its last lines:"
+    docker logs --tail 15 ghostwire-proxy-api 2>&1 | sed 's/^/    /' || true
   fi
   docker compose up -d --remove-orphans
 }
@@ -948,7 +952,7 @@ main() {
   done
 
   cd "$PROJECT_DIR"
-  BRANCH=main TRACK=branch BACKUP_DIR=backups KEEP_BACKUPS=10 MIN_FREE_GB=3 HEALTH_TIMEOUT=180
+  BRANCH=main TRACK=branch BACKUP_DIR=backups KEEP_BACKUPS=10 MIN_FREE_GB=3 HEALTH_TIMEOUT=180 API_START_TIMEOUT=600
   DB_SERVICE="" DB_USER="" DB_NAME="" DB_PASSWORD="" REQUIRED_ENV="" HEALTH_URLS="" APP_URL=""
   DB_PASSWORD_ENV="" DB_URL_ENV="" WEAK_DB_PASSWORD_HASHES=""
   ROTATE_DB=$ROTATE_ONLY ROTATED_DB=false OLD_DB_PASSWORD="" ENV_BACKUP=""

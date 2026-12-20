@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { usePageData } from '@/lib/use-page-data'
 import { toastSuccess, toastError } from '@/lib/toast'
 import {
@@ -175,7 +176,13 @@ const presetCategoryConfig: Record<string, { label: string; icon: React.Componen
 
 export default function RulesPage() {
   const confirm = useConfirm()
-  const [activeTab, setActiveTab] = useState<TabType>('waf')
+  // ?tab=geoip|rate-limits|presets opens that tab (old /dashboard/geoip etc. redirect here).
+  const searchParams = useSearchParams()
+  const requestedTab = searchParams.get('tab')
+  const highlightId = searchParams.get('highlight')
+  const [activeTab, setActiveTab] = useState<TabType>(
+    (['waf', 'geoip', 'rate-limits', 'presets'] as const).find((t) => t === requestedTab) ?? 'waf'
+  )
   // Every host (not the API's default first 50), from the shared React Query cache.
   const { data: hosts = [] } = useAllProxyHosts()
   const [isLoading, setIsLoading] = useState(true)
@@ -711,7 +718,14 @@ export default function RulesPage() {
                   </div>
                 ) : (
                   wafRules.map(rule => (
-                    <div key={rule.id} className="rounded-xl border border-border bg-card p-3 sm:p-4">
+                    <div
+                      key={rule.id}
+                      // ?highlight=<rule id> (a threat event's "rule" link): scrolled to and outlined.
+                      ref={rule.id === highlightId ? (el) => el?.scrollIntoView({ behavior: 'smooth', block: 'center' }) : undefined}
+                      className={`rounded-xl border bg-card p-3 sm:p-4 ${
+                        rule.id === highlightId ? 'border-primary ring-2 ring-primary/30' : 'border-border'
+                      }`}
+                    >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
                           <Switch checked={rule.enabled} onCheckedChange={() => handleToggleWaf(rule)} aria-label={rule.enabled ? `Disable ${rule.name}` : `Enable ${rule.name}`} />

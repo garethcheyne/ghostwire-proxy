@@ -10,7 +10,6 @@ import {
   Zap,
   BarChart3,
   TrendingUp,
-  Shield,
   Gauge,
 } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -19,7 +18,6 @@ import { useAllProxyHosts } from '@/lib/queries/proxy-hosts'
 import { analyticsKeys } from '@/lib/queries/keys'
 import { OverviewTab } from '@/components/analytics/overview-tab'
 import { TrafficTab } from '@/components/analytics/traffic-tab'
-import { SecurityTab } from '@/components/analytics/security-tab'
 import { PerformanceTab } from '@/components/analytics/performance-tab'
 import { LogsTab } from '@/components/analytics/logs-tab'
 import { TrendsTab, type TrendsData } from '@/components/analytics/trends-tab'
@@ -94,7 +92,7 @@ interface RealtimeStats {
 
 /**
  * The seconds left until the next auto-refresh. Its own component so the once-a-second tick
- * re-renders this label only, not the page's charts (or the Security tab's map).
+ * re-renders this label only, not the page's charts.
  */
 function RefreshCountdown({ intervalSeconds, lastUpdatedAt }: { intervalSeconds: number; lastUpdatedAt: number }) {
   const [now, setNow] = useState(() => Date.now())
@@ -207,8 +205,8 @@ export default function AnalyticsPage() {
         title="Analytics"
         description={
           selectedHostName
-            ? `Traffic, security, and performance for ${selectedHostName}`
-            : 'Traffic, security, and performance across all hosts'
+            ? `Traffic and performance for ${selectedHostName}. Attacks are under Security.`
+            : 'Traffic and performance across all hosts. Attacks are under Security.'
         }
         actions={
           <>
@@ -344,10 +342,6 @@ export default function AnalyticsPage() {
                 <FileText className="h-4 w-4" />
                 <span>Logs</span>
               </TabsTrigger>
-              <TabsTrigger value="security" className="shrink-0 gap-1.5">
-                <Shield className="h-4 w-4" />
-                <span>Security</span>
-              </TabsTrigger>
               <TabsTrigger value="performance" className="shrink-0 gap-1.5">
                 <Gauge className="h-4 w-4" />
                 <span>Performance</span>
@@ -390,10 +384,6 @@ export default function AnalyticsPage() {
                 formatResponseTime={formatResponseTime}
                 includeInternal={includeInternal}
               />
-            </TabsContent>
-
-            <TabsContent value="security">
-              <SecurityTab period={period} includeInternal={includeInternal} />
             </TabsContent>
 
             <TabsContent value="performance">

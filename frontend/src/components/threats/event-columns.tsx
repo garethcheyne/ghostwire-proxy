@@ -165,7 +165,7 @@ export function createEventColumns(actions: {
         if (ruleId && !ruleId.startsWith('default-')) {
           return (
             <Link
-              href={`/dashboard/waf?highlight=${ruleId}`}
+              href={`/dashboard/rules?tab=waf&highlight=${ruleId}`}
               className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 underline underline-offset-2 max-w-48 truncate block"
               title={`${rule} — Click to view/edit rule`}
             >

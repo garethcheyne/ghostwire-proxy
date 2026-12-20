@@ -1,4 +1,7 @@
 {
+  "security-overview": {
+    "title": "Security Overview"
+  },
   "threats": {
     "title": "Threat Response"
   },

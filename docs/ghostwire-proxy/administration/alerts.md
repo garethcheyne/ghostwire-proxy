@@ -3,6 +3,8 @@ title: Alert Channels
 excerpt: Configure notification delivery via webhook, email, Slack, or web push
 ---
 
+> Navigate to **Administration → Notifications** and select the **Channels** tab. (Alert channels used to have their own page; old links go there.)
+
 Alert channels define how security notifications are delivered outside the admin panel.
 
 ![Alerts](../_img/alerts.png)

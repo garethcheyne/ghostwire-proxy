@@ -27,6 +27,7 @@ from app.api.routes import (
     rate_limits,
     reports,
     search,
+    security,
     settings,
     setup,
     system,
@@ -64,6 +65,7 @@ router.include_router(settings.router, prefix="/settings", tags=["Settings"])
 router.include_router(dns.router, tags=["DNS"])
 router.include_router(waf.router, prefix="/waf", tags=["WAF & Threats"])
 router.include_router(firewalls.router, prefix="/firewalls", tags=["Firewalls"])
+router.include_router(security.router, prefix="/security", tags=["Security Reporting"])
 router.include_router(alerts.router, prefix="/alerts", tags=["Alerts"])
 router.include_router(rate_limits.router, prefix="/rate-limits", tags=["Rate Limits"])
 router.include_router(geoip.router, prefix="/geoip", tags=["GeoIP"])

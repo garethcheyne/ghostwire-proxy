@@ -2,9 +2,7 @@
 
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useSearchParams } from 'next/navigation'
 import {
-  Activity,
   Server,
   Database,
   HardDrive,
@@ -19,7 +17,6 @@ import {
   Container,
   Gauge,
   ArrowUpDown,
-  ArrowUpCircle,
 } from 'lucide-react'
 import {
   AreaChart,
@@ -36,7 +33,6 @@ import {
   Legend,
 } from 'recharts'
 import api from '@/lib/api'
-import { UpdatesTab } from '@/components/system/updates-tab'
 import { PageHeader } from '@/components/page-header'
 import { Monitor as HeaderIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -107,33 +103,25 @@ interface ThroughputPoint {
 }
 
 export default function SystemMonitorPage() {
-  const searchParams = useSearchParams()
-  const [activeTab, setActiveTab] = useState<'monitor' | 'updates'>(
-    searchParams.get('tab') === 'updates' ? 'updates' : 'monitor'
-  )
   const [period, setPeriod] = useState<'1h' | '6h' | '24h' | '7d'>('24h')
-  const onMonitor = activeTab === 'monitor'
 
   // React Query pauses refetchInterval while the tab is hidden, so the status poll stops in the
   // background. Nothing here is fetched while the Updates tab is open.
   const statusQuery = useQuery({
     queryKey: ['system', 'status'],
     queryFn: async () => (await api.get<SystemStatus>('/api/system/status')).data,
-    enabled: onMonitor,
     refetchInterval: 60_000,
     staleTime: 30_000,
   })
   const metricsQuery = useQuery({
     queryKey: ['system', 'metrics', period],
     queryFn: async () => (await api.get<MetricsPoint[]>(`/api/system/metrics?period=${period}`)).data,
-    enabled: onMonitor,
     placeholderData: keepPreviousData,
   })
   const throughputQuery = useQuery({
     queryKey: ['system', 'throughput', period],
     queryFn: async () =>
       (await api.get<ThroughputPoint[]>(`/api/system/throughput?period=${period}`)).data,
-    enabled: onMonitor,
     placeholderData: keepPreviousData,
   })
 
@@ -216,15 +204,9 @@ export default function SystemMonitorPage() {
       <PageHeader
         icon={HeaderIcon}
         title="System Monitor"
-        description={
-          <>
-            {activeTab === 'monitor'
-              ? 'Real-time system health and resource monitoring'
-              : 'Application and container security updates'}
-          </>
-        }
+        description="Real-time system health and resource monitoring. Updates are under About."
         actions={
-          activeTab === 'monitor' && (
+          (
             <>
               <Tabs value={period} onValueChange={(v) => setPeriod(v as typeof period)}>
                 <TabsList aria-label="Period">
@@ -249,30 +231,14 @@ export default function SystemMonitorPage() {
         }
       />
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
-        <TabsList>
-          <TabsTrigger value="monitor">
-            <Activity />
-            Monitor
-          </TabsTrigger>
-          <TabsTrigger value="updates">
-            <ArrowUpCircle />
-            Updates
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      {/* Updates Tab */}
-      {activeTab === 'updates' && <UpdatesTab />}
-
       {/* Monitor Tab */}
-      {activeTab === 'monitor' && isLoading && <ContentSkeleton stats={4} rows={3} />}
+      {isLoading && <ContentSkeleton stats={4} rows={3} />}
 
-      {activeTab === 'monitor' && !isLoading && error && !status && (
+      {!isLoading && error && !status && (
         <LoadError what="system status" onRetry={fetchAllData} />
       )}
 
-      {activeTab === 'monitor' && !isLoading && status && (
+      {!isLoading && status && (
       <>
       {/* Service Health Cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">

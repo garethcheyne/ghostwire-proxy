@@ -34,9 +34,9 @@ Detailed traffic breakdowns:
 - **Browser Stats** — Parsed from User-Agent headers
 - **Country Breakdown** — Geographic distribution of requests
 
-## Security Tab
+## Security
 
-Security-focused analytics:
+Security analytics moved to **Security → Security**, on its **Trends & history** tab; see [Security Overview](../security/security-overview.md). It has:
 
 ![Security Analytics](../_img/analytics-security.png)
 
@@ -47,7 +47,7 @@ Security-focused analytics:
 
 ### Threat Origin Heatmap
 
-The security tab includes a geographic heatmap showing where threat events originate from. The heatmap uses GeoIP data to plot threat sources on a world map, making it easy to identify geographic patterns in attack traffic.
+The Trends & history tab includes a geographic heatmap showing where threat events originate from. The heatmap uses GeoIP data to plot threat sources on a world map, making it easy to identify geographic patterns in attack traffic.
 
 ![Threat Heatmap](../_img/analytics-heatmap.png)
 

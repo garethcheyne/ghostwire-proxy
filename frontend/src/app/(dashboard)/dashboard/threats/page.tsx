@@ -2,6 +2,7 @@
 
 import { createPortal } from 'react-dom'
 import { useState, useEffect, useEffectEvent, useMemo } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { RowSelectionState } from '@tanstack/react-table'
 import { useQueryClient } from '@tanstack/react-query'
 import { usePageData } from '@/lib/use-page-data'
@@ -105,7 +106,11 @@ const categoryColors: Record<string, string> = {
 
 export default function ThreatsPage() {
   const confirm = useConfirm()
-  const [activeTab, setActiveTab] = useState<'overview' | 'events' | 'actors' | 'honeypot' | 'traps' | 'hits'>('overview')
+  // ?tab=events|actors|honeypot|traps|hits opens that tab (old /dashboard/honeypot redirects here).
+  const requestedTab = useSearchParams().get('tab')
+  const [activeTab, setActiveTab] = useState<'overview' | 'events' | 'actors' | 'honeypot' | 'traps' | 'hits'>(
+    (['events', 'actors', 'honeypot', 'traps', 'hits'] as const).find((t) => t === requestedTab) ?? 'overview'
+  )
   const queryClient = useQueryClient()
   const [stats, setStats] = useState<ThreatStats | null>(null)
   const [actors, setActors] = useState<ThreatActor[]>([])

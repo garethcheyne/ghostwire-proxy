@@ -23,7 +23,7 @@ class TrafficLog(Base):
     # Request info
     # Not indexed alone: idx_traffic_logs_timestamp_status leads with it.
     timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
-    client_ip = Column(String(45), nullable=False, index=True)  # IPv6 can be up to 45 chars
+    client_ip = Column(String(45), nullable=False)  # IPv6 can be up to 45 chars; indexed with timestamp below
 
     # HTTP request
     request_method = Column(String(10), nullable=False)
@@ -85,4 +85,7 @@ class TrafficLog(Base):
         # migration 0025: backend filters come from the rollup or a time window.)
         # Per-backend breakdown of a load-balanced host (migration 0016)
         Index('idx_traffic_logs_host_upstream_server_ts', 'proxy_host_id', 'upstream_server_id', 'timestamp'),
+        # One IP's requests over a time window (Security page); also every lookup by IP alone.
+        # Replaced ix_traffic_logs_client_ip in migration 0027.
+        Index('idx_traffic_logs_client_ip_ts', 'client_ip', 'timestamp'),
     )

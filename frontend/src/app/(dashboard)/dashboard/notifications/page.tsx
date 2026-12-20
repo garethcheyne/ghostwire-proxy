@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { usePageData } from '@/lib/use-page-data'
 import { toastSuccess, toastError } from '@/lib/toast'
 import {
@@ -151,7 +152,11 @@ const channelColors: Record<string, string> = {
 }
 
 export default function NotificationsPage() {
-  const [activeTab, setActiveTab] = useState<'subscriptions' | 'channels' | 'devices'>('subscriptions')
+  // ?tab=channels|devices opens that tab (old /dashboard/alerts redirects to channels).
+  const requestedTab = useSearchParams().get('tab')
+  const [activeTab, setActiveTab] = useState<'subscriptions' | 'channels' | 'devices'>(
+    (['channels', 'devices'] as const).find((t) => t === requestedTab) ?? 'subscriptions'
+  )
   const [preferences, setPreferences] = useState<AlertPreference[]>([])
   const [channels, setChannels] = useState<AlertChannel[]>([])
   const [isLoading, setIsLoading] = useState(true)

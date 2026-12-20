@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useSearchParams } from 'next/navigation'
 import Image from 'next/image'
 import {
   Globe,
@@ -63,7 +64,11 @@ const features = [
 
 export default function AboutPage() {
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null)
-  const [activeTab, setActiveTab] = useState<TabType>('about')
+  // ?tab=updates (the update banner) or ?tab=license opens that tab.
+  const requested = useSearchParams().get('tab')
+  const [activeTab, setActiveTab] = useState<TabType>(
+    requested === 'updates' || requested === 'license' ? requested : 'about'
+  )
 
   useEffect(() => {
     api.get('/version')

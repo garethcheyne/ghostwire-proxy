@@ -28,9 +28,12 @@ The dashboard displays key metrics at a glance:
 | **Bandwidth** | Total bytes transferred (requests + responses) |
 | **Response Time** | Average response time with trend indicators |
 | **Error Rate** | Percentage of 4xx/5xx responses |
-| **WAF Blocks** | Requests blocked by the Web Application Firewall |
-| **Threat Events** | Security events detected today and this week |
-| **Auth Wall Errors** | Failed authentication attempts (401/403) |
+| **Attacks today** | Attacks in the last 24 hours and how many IPs they came from |
+| **Reached your apps** | Attack requests that got through to a backend |
+| **Refused by the proxy** | Requests the proxy blocked itself |
+| **Firewalls** | Whether every ban has reached your firewalls |
+
+The four security tiles open the [Security page](../security/security-overview.md), which has the details (and the 401/403 and failed sign-in lists that used to be on the dashboard).
 
 ## Service Health
 

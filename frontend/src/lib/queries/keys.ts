@@ -90,20 +90,6 @@ export const firewallKeys = {
   status: () => [...firewallKeys.all, 'status'] as const,
 }
 
-export const geoipKeys = {
-  all: ['geoip'] as const,
-  rules: (proxyHostId?: string | null) =>
-    [...geoipKeys.all, 'rules', proxyHostId ?? null] as const,
-  settings: () => [...geoipKeys.all, 'settings'] as const,
-}
-
-export const honeypotKeys = {
-  all: ['honeypot'] as const,
-  traps: (params: Record<string, unknown> = {}) => [...honeypotKeys.all, 'traps', params] as const,
-  hits: (params: Record<string, unknown> = {}) => [...honeypotKeys.all, 'hits', params] as const,
-  stats: () => [...honeypotKeys.all, 'stats'] as const,
-}
-
 export const agentDetectionKeys = {
   all: ['agent-detection'] as const,
   stats: () => [...agentDetectionKeys.all, 'stats'] as const,
@@ -114,12 +100,6 @@ export const agentDetectionKeys = {
   honeytokens: (params: Record<string, unknown> = {}) =>
     [...agentDetectionKeys.all, 'honeytokens', params] as const,
   settings: () => [...agentDetectionKeys.all, 'settings'] as const,
-}
-
-export const rateLimitKeys = {
-  all: ['rate-limits'] as const,
-  list: (proxyHostId?: string | null) =>
-    [...rateLimitKeys.all, 'list', proxyHostId ?? null] as const,
 }
 
 export const dnsKeys = {
@@ -138,4 +118,12 @@ export const knownIpKeys = {
   list: (params: Record<string, unknown> = {}) => [...knownIpKeys.all, 'list', params] as const,
   lookup: (ips: string[]) => [...knownIpKeys.all, 'lookup', [...ips].sort()] as const,
   report: (ip: string, days: number) => [...knownIpKeys.all, 'report', ip, days] as const,
+}
+
+/** The Security page: GET /api/security/overview, /incidents and /incidents/detail. */
+export const securityKeys = {
+  all: ['security'] as const,
+  overview: (period: string) => [...securityKeys.all, 'overview', period] as const,
+  incidents: (params: Record<string, unknown>) => [...securityKeys.all, 'incidents', params] as const,
+  incident: (ip: string, start: string, end: string) => [...securityKeys.all, 'incident', ip, start, end] as const,
 }

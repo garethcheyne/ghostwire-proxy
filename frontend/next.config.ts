@@ -54,6 +54,20 @@ const nextConfig: NextConfig = {
       bodySizeLimit: '2mb',
     },
   },
+  // Pages folded into others in the December 2026 cleanup: old bookmarks and links land on the
+  // tab that replaced them (the query string, e.g. ?highlight=<rule id>, is carried over).
+  async redirects() {
+    return [
+      { source: '/dashboard/waf', destination: '/dashboard/rules?tab=waf', permanent: false },
+      { source: '/dashboard/geoip', destination: '/dashboard/rules?tab=geoip', permanent: false },
+      { source: '/dashboard/rate-limits', destination: '/dashboard/rules?tab=rate-limits', permanent: false },
+      { source: '/dashboard/presets', destination: '/dashboard/rules?tab=presets', permanent: false },
+      { source: '/dashboard/honeypot', destination: '/dashboard/threats?tab=honeypot', permanent: false },
+      { source: '/dashboard/alerts', destination: '/dashboard/notifications?tab=channels', permanent: false },
+      { source: '/dashboard/access-lists', destination: '/dashboard/access-control?tab=ip-lists', permanent: false },
+      { source: '/dashboard/auth-walls', destination: '/dashboard/access-control?tab=auth-walls', permanent: false },
+    ]
+  },
   async rewrites() {
     const backendUrl = process.env.BACKEND_URL || 'http://ghostwire-proxy-api:8000'
     return {

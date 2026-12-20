@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { Key, Lock } from 'lucide-react'
 import { PageHeader } from '@/components/page-header'
 import { Key as HeaderIcon } from 'lucide-react'
@@ -11,7 +12,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 type TabType = 'auth-walls' | 'ip-lists'
 
 export default function AccessControlPage() {
-  const [activeTab, setActiveTab] = useState<TabType>('auth-walls')
+  const requestedTab = useSearchParams().get('tab')
+  const [activeTab, setActiveTab] = useState<TabType>(requestedTab === 'ip-lists' ? 'ip-lists' : 'auth-walls')
 
   return (
     <div className="space-y-4 sm:space-y-6">

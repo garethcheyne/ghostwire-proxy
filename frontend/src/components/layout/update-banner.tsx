@@ -71,7 +71,7 @@ export function UpdateBanner() {
             variant="ghost"
             size="sm"
             className="h-7 text-xs text-brand hover:text-brand"
-            onClick={() => router.push('/dashboard/system?tab=updates')}
+            onClick={() => router.push('/dashboard/about?tab=updates')}
           >
             View Updates
           </Button>

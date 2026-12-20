@@ -17,6 +17,7 @@ import {
   Bell,
   BookOpen,
   Bot,
+  Radar,
 } from 'lucide-react'
 import type { NavGroup, NavItem } from '@/components/app-shell'
 
@@ -37,10 +38,18 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    // What is happening: attacks and what they got.
     title: 'Security',
     items: [
+      { title: 'Security', href: '/dashboard/security', icon: Radar },
       { title: 'Threats', href: '/dashboard/threats', icon: AlertTriangle },
       { title: 'AI Agents', href: '/dashboard/agent-detection', icon: Bot },
+    ],
+  },
+  {
+    // What you have set up to stop them.
+    title: 'Protection',
+    items: [
       { title: 'Rules', href: '/dashboard/rules', icon: ShieldAlert },
       { title: 'Access Control', href: '/dashboard/access-control', icon: Key },
       { title: 'Known IPs', href: '/dashboard/known-ips', icon: Tag },
@@ -51,7 +60,6 @@ export const navigation: NavGroup[] = [
     title: 'Monitoring',
     items: [
       { title: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
-      { title: 'Alerts', href: '/dashboard/alerts', icon: Bell },
       { title: 'System', href: '/dashboard/system', icon: Monitor },
       { title: 'Containers', href: '/dashboard/containers', icon: Boxes },
     ],
@@ -60,6 +68,8 @@ export const navigation: NavGroup[] = [
     title: 'Administration',
     items: [
       { title: 'Users', href: '/dashboard/users', icon: Users },
+      // Alert channels, what to be told about, and push devices.
+      { title: 'Notifications', href: '/dashboard/notifications', icon: Bell },
       { title: 'Settings', href: '/dashboard/settings', icon: Settings },
       { title: 'About', href: '/dashboard/about', icon: Info },
     ],
@@ -79,6 +89,6 @@ export const navigation: NavGroup[] = [
 export const mobileTabs: NavItem[] = [
   { title: 'Home', href: '/dashboard', icon: LayoutDashboard, exact: true },
   { title: 'Hosts', href: '/dashboard/proxy-hosts', icon: Globe },
-  { title: 'Threats', href: '/dashboard/threats', icon: AlertTriangle },
+  { title: 'Security', href: '/dashboard/security', icon: Radar },
   { title: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
 ]
