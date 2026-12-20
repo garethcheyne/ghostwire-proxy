@@ -32,6 +32,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 import api from '@/lib/api'
 import { PageHeader } from '@/components/page-header'
 import { Monitor as HeaderIcon } from 'lucide-react'
@@ -403,11 +404,7 @@ export default function SystemMonitorPage() {
                 className="text-muted-foreground"
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--card)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '8px',
-                }}
+                {...chartTooltip}
                 labelFormatter={(label) => new Date(label as string | number).toLocaleString()}
                 formatter={(value) => [`${(value as number | undefined)?.toFixed(1)}%`]}
               />
@@ -455,11 +452,7 @@ export default function SystemMonitorPage() {
               />
               <YAxis tick={{ fontSize: 12 }} />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--card)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '8px',
-                }}
+                {...chartTooltip}
                 labelFormatter={(label) => new Date(label as string | number).toLocaleString()}
               />
               <Legend />

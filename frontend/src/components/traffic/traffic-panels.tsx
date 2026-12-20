@@ -11,6 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatCard } from '@/components/stat-card'
 import { Button } from '@/components/ui/button'
@@ -99,12 +100,7 @@ function tickFormatter(strideSeconds: number) {
 }
 
 const tooltipStyle = {
-  contentStyle: {
-    backgroundColor: 'var(--card)',
-    border: '1px solid var(--border)',
-    borderRadius: 8,
-    fontSize: 12,
-  },
+  ...chartTooltip,
   labelFormatter: (iso: unknown) => new Date(String(iso)).toLocaleString(),
 }
 

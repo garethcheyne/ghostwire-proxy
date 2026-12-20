@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import api from '@/lib/api'
+import { formatDateTime } from '@/lib/utils'
 import { securityKeys } from './keys'
 
 export type SecurityPeriod = '24h' | '7d' | '30d'
@@ -156,6 +157,24 @@ export function formatAfter(from: string, to: string | null): string | null {
   if (!to) return null
   const s = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000)
   return formatSeconds(s)
+}
+
+/** When `to` happened relative to `from`: "+3 s", or "2 h 5 min before" when it came first (an IP
+ *  that was already blocked, or already on a firewall, before this attack started). */
+export function formatOffset(from: string, to: string | null): string | null {
+  if (!to) return null
+  const s = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000)
+  return s < 0 ? `${formatSeconds(-s)} before` : `+${formatSeconds(s)}`
+}
+
+/** "Dec 21, 2026, 12:01 AM – 12:09 AM", with the date once when both ends fall on the same day. */
+export function formatRange(from: string, to: string): string {
+  const a = new Date(from)
+  const b = new Date(to)
+  const end = a.toDateString() === b.toDateString()
+    ? b.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    : formatDateTime(to)
+  return `${formatDateTime(from)} – ${end}`
 }
 
 export function formatSeconds(s: number): string {

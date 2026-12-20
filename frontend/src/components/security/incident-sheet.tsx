@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { Ban, ShieldAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -11,7 +12,8 @@ import { IpAddress } from '@/components/ip-address'
 import { formatDateTime } from '@/lib/utils'
 import {
   OUTCOMES,
-  formatAfter,
+  formatOffset,
+  formatRange,
   useIncidentDetail,
   type Incident,
   type IncidentDetail,
@@ -31,15 +33,14 @@ export function IncidentSheet({ incident, onClose }: { incident: Incident | null
         side="right"
         className="gap-0 overflow-y-auto bg-background data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
       >
-        <div className="sticky top-0 z-10 border-b bg-background px-4 py-3">
+        <div className="sticky top-0 z-10 border-b bg-background py-3 pl-4 pr-12">
           <SheetTitle className="flex flex-wrap items-center gap-2 font-semibold">
             <ShieldAlert className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span>Attack from</span>
             {incident && <IpAddress ip={incident.ip} countryCode={incident.country_code ?? undefined} />}
           </SheetTitle>
           <SheetDescription>
-            {incident &&
-              `${formatDateTime(incident.started)} – ${formatDateTime(incident.ended)} · ${incident.events} threat events`}
+            {incident && `${formatRange(incident.started, incident.ended)} · ${incident.events} threat events`}
           </SheetDescription>
         </div>
 
@@ -111,9 +112,11 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
               dataKey="bucket"
               tickFormatter={(v: string) => new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: d.bucket_seconds < 60 ? '2-digit' : undefined })}
               fontSize={11}
+              minTickGap={24}
+              interval="preserveStartEnd"
             />
             <YAxis allowDecimals={false} fontSize={11} width={32} />
-            <Tooltip labelFormatter={(v) => formatDateTime(String(v))} />
+            <Tooltip {...chartTooltip} labelFormatter={(v) => formatDateTime(String(v))} />
             {ORDER.map((o) => (
               <Bar key={o} dataKey={o} name={OUTCOMES[o].label} stackId="a" fill={OUTCOMES[o].fill} />
             ))}
@@ -125,12 +128,12 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
         <h3 className="mb-3 font-semibold">How each defence responded</h3>
         <ol className="space-y-2 text-sm">
           {steps.map((s) => (
-            <li key={s.label} className="flex items-baseline justify-between gap-4">
+            <li key={`${s.label}:${s.at}`} className="flex flex-wrap items-baseline justify-between gap-x-4">
               <span>{s.label}</span>
               <span className="shrink-0 text-right text-muted-foreground">
                 {s.at ? (
                   <>
-                    <span className="font-medium text-foreground">+{formatAfter(incident.started, s.at)}</span>{' '}
+                    <span className="font-medium text-foreground">{formatOffset(incident.started, s.at)}</span>{' '}
                     <span className="hidden sm:inline">{formatDateTime(s.at)}</span>
                   </>
                 ) : (
@@ -144,7 +147,24 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
 
       <section className="rounded-xl border bg-card">
         <h3 className="p-4 pb-2 font-semibold">What it asked for</h3>
-        <Table>
+        {/* Phones: one stacked row per path (the table's cells don't wrap, so it ran off the screen). */}
+        <ul className="divide-y border-t sm:hidden">
+          {d.paths.map((p) => (
+            <li key={`${p.path}:${p.outcome}`} className="space-y-0.5 px-4 py-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 break-all font-mono text-xs">{p.path}</span>
+                <span className="shrink-0 text-sm">{p.requests}</span>
+              </div>
+              <div className={`text-xs ${OUTCOMES[p.outcome].text}`}>
+                {OUTCOMES[p.outcome].label} <span className="text-muted-foreground">({p.statuses.join(', ')})</span>
+              </div>
+              {p.hosts.some(Boolean) && (
+                <div className="truncate text-xs text-muted-foreground">{p.hosts.filter(Boolean).join(', ')}</div>
+              )}
+            </li>
+          ))}
+        </ul>
+        <Table className="hidden sm:table">
           <TableHeader>
             <TableRow>
               <TableHead>Path</TableHead>
@@ -159,7 +179,7 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
                   <div className="truncate font-mono text-xs" title={p.path}>{p.path}</div>
                   <div className="truncate text-xs text-muted-foreground">{p.hosts.filter(Boolean).join(', ')}</div>
                 </TableCell>
-                <TableCell className={`text-xs ${OUTCOMES[p.outcome].text}`}>
+                <TableCell className={`whitespace-normal text-xs ${OUTCOMES[p.outcome].text}`}>
                   {OUTCOMES[p.outcome].label} <span className="text-muted-foreground">({p.statuses.join(', ')})</span>
                 </TableCell>
                 <TableCell className="text-right">{p.requests}</TableCell>
@@ -169,13 +189,14 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
         </Table>
       </section>
 
-      <section className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-xl border bg-card p-4">
+      {/* min-w-0: a grid item is otherwise as wide as its longest line, so truncate never kicks in. */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="min-w-0 rounded-xl border bg-card p-4">
           <h3 className="mb-2 font-semibold">Rules it set off</h3>
           <ul className="space-y-1 text-sm">
             {d.events.map((e) => (
-              <li key={`${e.rule_name}:${e.action_taken}`} className="flex justify-between gap-3">
-                <span className="truncate" title={e.rule_name ?? ''}>
+              <li key={`${e.rule_name}:${e.category}:${e.action_taken}`} className="flex justify-between gap-3">
+                <span className="min-w-0 truncate" title={e.rule_name ?? ''}>
                   {e.rule_name ?? e.category}{' '}
                   <span className="text-xs text-muted-foreground">{e.action_taken}</span>
                 </span>
@@ -184,7 +205,7 @@ function Detail({ d, incident }: { d: IncidentDetail; incident: Incident }) {
             ))}
           </ul>
         </div>
-        <div className="space-y-1 rounded-xl border bg-card p-4 text-sm">
+        <div className="min-w-0 space-y-1 break-words rounded-xl border bg-card p-4 text-sm">
           <h3 className="mb-2 font-semibold">Who</h3>
           <p>
             {d.as_name ?? 'Unknown network'} {d.asn && <span className="text-muted-foreground">({d.asn})</span>}

@@ -28,6 +28,7 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 import api from '@/lib/api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Modal, ModalHeader, ModalTitle, ModalBody, ModalFooter } from '@/components/ui/modal'
@@ -72,13 +73,6 @@ const SEVERITY_COLORS: Record<string, string> = {
 // (ΔE 35.2 normal / 26.7 protan) rather than eyeballed.
 const SERIES_REQUESTS = '#3b82f6'
 const SERIES_ERRORS = '#ef4444'
-
-const tooltipStyle = {
-  backgroundColor: 'var(--card)',
-  border: '1px solid var(--border)',
-  borderRadius: '8px',
-  fontSize: '12px',
-}
 
 const PERIODS = [
   { value: '24h', label: '24 hours' },
@@ -258,7 +252,7 @@ function TrafficChart({
         <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
         <YAxis tick={{ fontSize: 11 }} width={48} />
         <RTooltip
-          contentStyle={tooltipStyle}
+          {...chartTooltip}
           formatter={(v, n) => [Number(v).toLocaleString(), n]}
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -304,7 +298,7 @@ function CategoryBars({
         <XAxis type="number" tick={{ fontSize: 11 }} />
         <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={92} />
         <RTooltip
-          contentStyle={tooltipStyle}
+          {...chartTooltip}
           formatter={(v) => [Number(v).toLocaleString(), 'Requests']}
         />
         <Bar dataKey="requests" radius={[0, 4, 4, 0]} maxBarSize={18}>

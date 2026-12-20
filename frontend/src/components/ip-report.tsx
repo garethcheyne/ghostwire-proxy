@@ -4,6 +4,7 @@ import { X, Globe, Server, AlertTriangle, Activity, Clock, Tag } from 'lucide-re
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 
 import { useIpReport } from '@/lib/queries/known-ips'
 import { Button } from '@/components/ui/button'
@@ -132,7 +133,7 @@ export function IpReport({ ip, onClose, days = 30 }: IpReportProps) {
                     <XAxis dataKey="date" stroke="var(--muted-foreground)" fontSize={11}
                       tickFormatter={(d: string) => d.slice(5)} />
                     <YAxis stroke="var(--muted-foreground)" fontSize={11} />
-                    <Tooltip contentStyle={{ backgroundColor: 'var(--card)', border: '1px solid var(--border)', borderRadius: '8px' }} />
+                    <Tooltip {...chartTooltip} />
                     <Area type="monotone" dataKey="requests" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} />
                   </AreaChart>
                 </ResponsiveContainer>

@@ -1,6 +1,7 @@
 'use client'
 
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { chartTooltip } from '@/lib/chart-style'
 import { ArrowRight, Shuffle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -49,7 +50,7 @@ export function NodesPanel({ filters, onNode }: { filters: TrafficFilters; onNod
               <XAxis dataKey="t" tickFormatter={fmtTick} tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis tickFormatter={(v) => formatCount(v)} tick={{ fontSize: 11 }} width={44} />
               <Tooltip
-                contentStyle={{ backgroundColor: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 }}
+                {...chartTooltip}
                 labelFormatter={(iso) => new Date(String(iso)).toLocaleString()}
               />
               {data.series_nodes.map((n, i) => (

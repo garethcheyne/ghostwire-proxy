@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Ban, Loader2, Network, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -56,66 +56,59 @@ function Enforcement({ e }: { e: NetworkBanList['enforcement'] }) {
   return (
     <section className="rounded-xl border bg-card">
       <h2 className="p-4 pb-2 font-semibold sm:px-6">Where bans apply</h2>
-      <Table>
-        <TableBody>
-          <TableRow>
-            <TableCell className="sm:pl-6">
-              <div className="font-medium">Proxy</div>
-              <div className="text-xs text-muted-foreground">Every host, using the DB-IP ASN database</div>
-            </TableCell>
-            <TableCell className="text-sm">
-              {e.proxy.installed ? (
-                <span className="text-green-600 dark:text-green-400">
-                  Active
-                  {e.proxy.last_modified && (
-                    <span className="text-muted-foreground"> · database from {formatDateTime(e.proxy.last_modified)}</span>
-                  )}
-                </span>
-              ) : (
-                <span className="text-amber-700 dark:text-amber-400">
-                  Waiting for the ASN database (downloaded within a day of an upgrade)
-                </span>
+      <ul className="divide-y border-t text-sm">
+        <Layer name="Proxy" what="Every host, using the DB-IP ASN database">
+          {e.proxy.installed ? (
+            <span className="text-green-600 dark:text-green-400">
+              Active
+              {e.proxy.last_modified && (
+                <span className="text-muted-foreground"> · database from {formatDateTime(e.proxy.last_modified)}</span>
               )}
-            </TableCell>
-          </TableRow>
-          {e.cloudflare.map((c) => (
-            <TableRow key={c.id}>
-              <TableCell className="sm:pl-6">
-                <div className="font-medium">{c.name}</div>
-                <div className="text-xs text-muted-foreground">Cloudflare WAF, rule “Ghostwire Block”</div>
-              </TableCell>
-              <TableCell className="text-sm">
-                {c.synced ? (
-                  <span className="text-green-600 dark:text-green-400">Up to date</span>
-                ) : (
-                  <span className="text-amber-700 dark:text-amber-400">Updating (within a minute)</span>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-          {e.cloudflare.length === 0 && (
-            <TableRow>
-              <TableCell className="sm:pl-6">
-                <div className="font-medium">Cloudflare</div>
-              </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                Not connected. <Link href="/dashboard/firewalls" className="text-primary hover:underline">Add a Cloudflare firewall</Link> to block banned networks at the edge too.
-              </TableCell>
-            </TableRow>
+            </span>
+          ) : (
+            <span className="text-amber-700 dark:text-amber-400">
+              Waiting for the ASN database (downloaded within a day of an upgrade)
+            </span>
           )}
-          {e.other_firewalls.length > 0 && (
-            <TableRow>
-              <TableCell className="sm:pl-6">
-                <div className="font-medium">{e.other_firewalls.join(', ')}</div>
-              </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                Not used: a network can announce thousands of address ranges, more than a router’s list holds.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
+        </Layer>
+        {e.cloudflare.map((c) => (
+          <Layer key={c.id} name={c.name} what="Cloudflare WAF, rule “Ghostwire Block”">
+            {c.synced ? (
+              <span className="text-green-600 dark:text-green-400">Up to date</span>
+            ) : (
+              <span className="text-amber-700 dark:text-amber-400">Updating (within a minute)</span>
+            )}
+          </Layer>
+        ))}
+        {e.cloudflare.length === 0 && (
+          <Layer name="Cloudflare">
+            <span className="text-muted-foreground">
+              Not connected. <Link href="/dashboard/firewalls" className="text-primary hover:underline">Add a Cloudflare firewall</Link> to block banned networks at the edge too.
+            </span>
+          </Layer>
+        )}
+        {e.other_firewalls.length > 0 && (
+          <Layer name={e.other_firewalls.join(', ')}>
+            <span className="text-muted-foreground">
+              Not used: a network can announce thousands of address ranges, more than a router’s list holds.
+            </span>
+          </Layer>
+        )}
+      </ul>
     </section>
+  )
+}
+
+/** One defence layer: its name on the left and its state on the right, stacked on phones. */
+function Layer({ name, what, children }: { name: string; what?: string; children: ReactNode }) {
+  return (
+    <li className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-6">
+      <div className="min-w-0">
+        <div className="font-medium">{name}</div>
+        {what && <div className="text-xs text-muted-foreground">{what}</div>}
+      </div>
+      <div className="sm:max-w-[60%] sm:text-right">{children}</div>
+    </li>
   )
 }
 
@@ -237,7 +230,7 @@ function Suggestions() {
         <TableBody>
           {data.map((s) => (
             <TableRow key={s.asn}>
-              <TableCell className="sm:pl-6">
+              <TableCell className="whitespace-normal break-words sm:pl-6">
                 <div className="font-medium">{s.name ?? 'Unknown network'}</div>
                 <div className="font-mono text-xs text-muted-foreground">AS{s.asn}</div>
               </TableCell>
@@ -283,7 +276,7 @@ function Banned({ data }: { data: NetworkBanList }) {
           <TableBody>
             {data.items.map((b) => (
               <TableRow key={b.id}>
-                <TableCell className="sm:pl-6">
+                <TableCell className="whitespace-normal break-words sm:pl-6">
                   <div className="font-medium">{b.name ?? 'Unknown network'}</div>
                   <div className="font-mono text-xs text-muted-foreground">AS{b.asn}</div>
                 </TableCell>
