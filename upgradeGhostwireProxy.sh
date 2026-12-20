@@ -937,7 +937,7 @@ on_exit() {
   if [ "$code" -ne 0 ] && [ "${CHANGED:-false}" = true ] && [ "${DEPLOYING:-false}" = false ] && [ -n "${CODE_FROM:-}" ]; then
     # Stopped in Update code or Build: nothing was restarted, so only the code needs to go back.
     echo ""
-    retag_running_images
+    retag_running_images || true  # inside the EXIT trap: a docker hiccup mustn't skip restore_code
     if restore_code; then
       info "Nothing was restarted, and the code is back at $CURRENT_LABEL."
     elif [ "$CODE_FROM" != "${CURRENT_COMMIT:-}" ]; then

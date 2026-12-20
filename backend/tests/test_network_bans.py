@@ -183,6 +183,27 @@ async def test_an_adopted_rules_own_network_conditions_are_kept(cloudflare):  # 
 
 
 @pytest.mark.asyncio
+async def test_a_failed_or_raced_sync_never_leaves_two_clauses(cloudflare):  # noqa: F811
+    connector, fake = cloudflare(
+        rules=[{"id": "r1", "description": "Ghostwire Block", "action": "block", "expression": "(ip.src eq 1.2.3.4)"}]
+    )
+    connector.connector.asn_synced = "1"  # what the DB says, though Cloudflare got more since
+    for _ in range(3):  # a sync that keeps failing on another zone is retried every pass
+        await connector.sync_asns([1, 2])
+    expression = fake.rules[0]["expression"]
+    assert expression.endswith("$ghostwire_block) or (ip.src.asnum in {1 2})") and expression.count("asnum") == 1
+
+    # An IP push (or "Ensure rule") with a stale asn_synced leaves the clause as it is ...
+    connector._rules_checked = False
+    await connector.add_to_blocklist("203.0.113.9")
+    assert fake.rules[0]["expression"] == expression
+    # ... and unbanning AS2 really removes it.
+    await connector.sync_asns([1])
+    assert fake.rules[0]["expression"].endswith("$ghostwire_block) or (ip.src.asnum in {1})")
+    assert fake.rules[0]["expression"].count("asnum") == 1
+
+
+@pytest.mark.asyncio
 async def test_a_rule_created_between_syncs_gets_the_networks(cloudflare):  # noqa: F811
     connector, fake = cloudflare(rules=[])
     connector.connector.asn_synced = f"14061,{GOOGLE_CLOUD}"  # sent before; this zone's rule is new

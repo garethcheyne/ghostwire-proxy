@@ -409,6 +409,9 @@ async def sync_blocklist(
     if connector.connector_type == "cloudflare":
         from app.services.network_ban import sync_connector
 
+        # Commit the IP pushes first: sync_connector locks the connector row, and holding the
+        # entries' row locks while waiting for it could deadlock with the push task.
+        await db.commit()
         ok, detail, banned = await sync_connector(db, connector.id, force=True)
         networks = {"banned": banned, "synced": bool(ok), "detail": detail}
 

@@ -80,7 +80,7 @@ async def list_network_bans(
                 {
                     "id": c.id,
                     "name": c.name,
-                    "synced": c.asn_synced == current,
+                    "synced": (c.asn_synced or "") == current,
                     "last_sync_at": c.last_sync_at.isoformat() if c.last_sync_at else None,
                 }
                 for c in connectors

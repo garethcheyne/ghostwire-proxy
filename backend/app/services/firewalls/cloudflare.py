@@ -152,32 +152,39 @@ class CloudflareConnector(BaseFirewallConnector):
             return None
         return [int(a) for a in raw.split(",") if a.strip().isdigit()]
 
+    # A banned-networks clause as Ghostwire writes it: always straight after the list check.
+    _OUR_ASN_CLAUSE = re.compile(r"\s+or\s+\(ip\.src\.asnum in \{[\d\s]*\}\)")
+
     @staticmethod
     def _asn_clause(asns: list[int]) -> str:
+        if not asns:
+            return ""
         return f" or (ip.src.asnum in {{{' '.join(str(a) for a in sorted(set(asns)))}}})"
 
     def _expression(self, current: str | None, asns: list[int] | None) -> str:
         """The rule's expression: ``current`` (whatever else it blocks is kept) with the list
-        check added if missing, and ending in the banned-networks clause for ``asns``.
+        check, followed by the banned-networks clause for ``asns``.
 
-        ``asns`` None means the networks last sent (``asn_synced``), so a rule created or
-        repaired between syncs gets them straight away. Only the exact clause Ghostwire last
-        wrote is replaced, and only at the end: an adopted rule's own ASN conditions are kept.
+        Ghostwire writes its clause straight after the list check, so every clause of that
+        shape after the check is Ghostwire's and is replaced as a whole: a sync that failed
+        part-way, or ran beside another, can't leave a second copy (or an unbanned network)
+        behind. Conditions an adopted rule already had sit before the check and are kept.
+
+        ``asns`` None (IP pushes, "Ensure rule") leaves an existing rule's clause alone, since
+        only sync_asns, with the connector row locked, knows the current list. A rule being
+        created, or adopted, gets the networks last sent (``asn_synced``).
         """
         check = f"(ip.src in ${self._list_name()})"
-        previous = self._synced_asns()
-        expression = current or check
-        if current and previous:
-            numbers = r"\s+".join(str(a) for a in sorted(set(previous)))
-            ours = re.compile(r"\s+or\s+\(ip\.src\.asnum in \{\s*" + numbers + r"\s*\}\)\s*\Z")
-            expression = ours.sub("", expression)
+        if not current:
+            return check + self._asn_clause(asns if asns is not None else (self._synced_asns() or []))
+        at = current.rfind(check)
+        if at < 0:
+            networks = asns if asns is not None else (self._synced_asns() or [])
+            return f"({current}) or {check}" + self._asn_clause(networks)
         if asns is None:
-            asns = previous or []
-        if f"${self._list_name()}" not in expression:
-            expression = f"({expression}) or {check}"
-        if asns:
-            expression += self._asn_clause(asns)
-        return expression
+            return current
+        end = at + len(check)
+        return current[:end] + self._asn_clause(asns) + self._OUR_ASN_CLAUSE.sub("", current[end:])
 
     async def _ensure_rules(self, c: httpx.AsyncClient, zones: list[dict], asns: list[int] | None = None) -> list[dict]:
         """Make every zone's RULE_NAME rule block the list (and, given ``asns``, those
