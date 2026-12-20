@@ -33,6 +33,19 @@ class CloudflareClient:
                 data = response.json()
                 if data.get("success"):
                     return True, None
+                # An account-owned token (Manage Account → Account API Tokens) is "invalid"
+                # to the user endpoint; it verifies against its account's.
+                zones = await client.get(
+                    f"{CLOUDFLARE_API_BASE}/zones", headers=self.headers, params={"per_page": 1}, timeout=10.0
+                )
+                for zone in zones.json().get("result") or []:
+                    account = await client.get(
+                        f"{CLOUDFLARE_API_BASE}/accounts/{zone['account']['id']}/tokens/verify",
+                        headers=self.headers,
+                        timeout=10.0,
+                    )
+                    if account.json().get("success"):
+                        return True, None
                 return False, data.get("errors", [{}])[0].get("message", "Unknown error")
             except Exception as e:
                 return False, str(e)

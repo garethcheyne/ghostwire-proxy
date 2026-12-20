@@ -11,7 +11,7 @@ class FirewallConnector(Base):
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name = Column(String(255), nullable=False)
-    connector_type = Column(String(20), nullable=False)  # routeros, unifi, pfsense, opnsense
+    connector_type = Column(String(20), nullable=False)  # routeros, unifi, pfsense, opnsense, cloudflare
     host = Column(String(255), nullable=False)
     port = Column(Integer, nullable=True)
     username = Column(String(255), nullable=True)

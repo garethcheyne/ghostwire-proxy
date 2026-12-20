@@ -1,6 +1,6 @@
 """Firewall connector API routes."""
 
-from datetime import UTC
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
@@ -15,13 +15,14 @@ from app.models.firewall import FirewallBlocklist, FirewallConnector
 from app.models.user import User
 from app.models.waf import ThreatActor
 from app.schemas.firewall import (
+    FirewallBanStatus,
     FirewallBlocklistResponse,
     FirewallConnectorCreate,
     FirewallConnectorResponse,
     FirewallConnectorUpdate,
 )
+from app.services.firewall_service import assign_to_firewalls, is_bannable
 from app.services.firewall_service import get_connector as get_firewall_connector
-from app.services.firewall_service import is_bannable
 
 router = APIRouter()
 
@@ -303,13 +304,28 @@ async def sync_blocklist(
         rule_result = await instance.ensure_firewall_rule()
         rule_status = "created" if rule_result.get("success") else f"failed: {rule_result.get('error', 'unknown')}"
 
-    from datetime import datetime
+    # Bans queued for every firewall get a row each first, so this Sync takes only
+    # this firewall's and the others keep theirs...
+    unassigned = (
+        (
+            await db.execute(
+                select(FirewallBlocklist).where(
+                    FirewallBlocklist.status == "pending", FirewallBlocklist.connector_id.is_(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if unassigned:
+        enabled = (await db.execute(select(FirewallConnector).where(FirewallConnector.enabled == True))).scalars().all()
+        await assign_to_firewalls(db, list(unassigned), list(enabled) or [connector])
+        await db.commit()
 
-    # Pending entries for this connector (or unassigned)...
+    # ...then this firewall's pending entries...
     bl_result = await db.execute(
         select(FirewallBlocklist).where(
-            FirewallBlocklist.status == "pending",
-            (FirewallBlocklist.connector_id == connector_id) | FirewallBlocklist.connector_id.is_(None),
+            FirewallBlocklist.status == "pending", FirewallBlocklist.connector_id == connector_id
         )
     )
     entries = list(bl_result.scalars().all())
@@ -354,13 +370,25 @@ async def sync_blocklist(
     skipped = 0
     now = datetime.now(UTC)
 
+    to_push = []
     for entry in entries:
         if not is_bannable(entry.ip_address):
             entry.status = "skipped"
             entry.error_message = "Not a public address; never pushed to a firewall"
             skipped += 1
-            continue
-        success, error_msg = await instance.add_to_blocklist(entry.ip_address, "Ghostwire threat score block")
+        else:
+            to_push.append(entry)
+
+    # Firewalls that take a batch (Cloudflare) get every IP in one request: one at a
+    # time, a first Sync of a few hundred IPs outlasted the browser's request.
+    add_many = getattr(instance, "add_many_to_blocklist", None)
+    batch = await add_many([e.ip_address for e in to_push], "Ghostwire threat score block") if add_many else {}
+
+    for entry in to_push:
+        if add_many:
+            success, error_msg = batch[entry.ip_address]
+        else:
+            success, error_msg = await instance.add_to_blocklist(entry.ip_address, "Ghostwire threat score block")
         if success:
             entry.status = "pushed"
             entry.pushed_at = now
@@ -397,22 +425,73 @@ async def list_blocklist(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Deduplicate: for each ip_address, keep only the most recent entry
-    # Subquery to find the max id (newest) per IP
-    subq = select(func.max(FirewallBlocklist.id).label("keep_id")).group_by(FirewallBlocklist.ip_address)
-    if status_filter:
-        subq = subq.where(FirewallBlocklist.status == status_filter)
-    subq = subq.subquery()
+    """One row per banned IP, with where it stands on each firewall.
 
-    query = (
-        select(FirewallBlocklist)
-        .where(FirewallBlocklist.id.in_(select(subq.c.keep_id)))
-        .order_by(FirewallBlocklist.pushed_at.desc())
+    The blocklist holds a row per IP per firewall, so the router and the Cloudflare WAF
+    each record their own push. ``status`` filters IPs that have a row in that state;
+    the IP's summary status is "pending" while any firewall still waits for it.
+    """
+    ips_query = select(FirewallBlocklist.ip_address).group_by(FirewallBlocklist.ip_address)
+    if status_filter:
+        ips_query = ips_query.where(FirewallBlocklist.status == status_filter)
+    ips_query = (
+        ips_query.order_by(func.max(FirewallBlocklist.pushed_at).desc().nulls_first(), FirewallBlocklist.ip_address)
         .offset(skip)
         .limit(limit)
     )
-    result = await db.execute(query)
-    return result.scalars().all()
+    ips = [row[0] for row in (await db.execute(ips_query)).all()]
+    if not ips:
+        return []
+
+    rows = (
+        await db.execute(
+            select(FirewallBlocklist, FirewallConnector.name, FirewallConnector.connector_type)
+            .outerjoin(FirewallConnector, FirewallConnector.id == FirewallBlocklist.connector_id)
+            .where(FirewallBlocklist.ip_address.in_(ips))
+        )
+    ).all()
+
+    rank = {"pending": 0, "pushed": 1}  # the row that best says where a firewall stands
+    by_ip: dict[str, dict[str | None, tuple]] = {ip: {} for ip in ips}
+    for entry, name, ctype in rows:
+        current = by_ip[entry.ip_address].get(entry.connector_id)
+        key = (rank.get(entry.status, 2) * -1, entry.pushed_at or datetime.min.replace(tzinfo=UTC))
+        if current is None or key > current[0]:
+            by_ip[entry.ip_address][entry.connector_id] = (key, entry, name, ctype)
+
+    result = []
+    for ip in ips:
+        per_firewall = [v[1:] for v in by_ip[ip].values()]
+        statuses = {e.status for e, _, _ in per_firewall}
+        status = "pending" if "pending" in statuses else "pushed" if "pushed" in statuses else per_firewall[0][0].status
+        lead = max(
+            (e for e, _, _ in per_firewall if e.status == status),
+            key=lambda e: e.pushed_at or datetime.min.replace(tzinfo=UTC),
+        )
+        result.append(
+            FirewallBlocklistResponse(
+                id=lead.id,
+                threat_actor_id=lead.threat_actor_id,
+                ip_address=ip,
+                connector_id=lead.connector_id,
+                pushed_at=max((e.pushed_at for e, _, _ in per_firewall if e.pushed_at), default=None),
+                expires_at=lead.expires_at,
+                status=status,
+                error_message=next((e.error_message for e, _, _ in per_firewall if e.error_message), None),
+                firewalls=[
+                    FirewallBanStatus(
+                        connector_id=e.connector_id,
+                        connector_name=name,
+                        connector_type=ctype,
+                        status=e.status,
+                        pushed_at=e.pushed_at,
+                        error_message=e.error_message,
+                    )
+                    for e, name, ctype in sorted(per_firewall, key=lambda r: r[1] or "")
+                ],
+            )
+        )
+    return result
 
 
 @router.post("/blocklist/deduplicate")
@@ -420,25 +499,37 @@ async def deduplicate_blocklist(
     current_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Remove duplicate IP entries from the blocklist, keeping the newest entry per IP."""
+    """Remove duplicate rows, keeping the newest per IP per firewall.
+
+    Each firewall keeps its own row for an IP: deduplicating by IP alone deleted the
+    router's or the Cloudflare WAF's record of a ban the other also had.
+    """
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
 
     # Find IPs with more than one entry
     dup_query = (
-        select(FirewallBlocklist.ip_address, func.count(FirewallBlocklist.id).label("cnt"))
-        .group_by(FirewallBlocklist.ip_address)
+        select(
+            FirewallBlocklist.ip_address, FirewallBlocklist.connector_id, func.count(FirewallBlocklist.id).label("cnt")
+        )
+        .group_by(FirewallBlocklist.ip_address, FirewallBlocklist.connector_id)
         .having(func.count(FirewallBlocklist.id) > 1)
     )
     dup_result = await db.execute(dup_query)
-    dup_ips = [row.ip_address for row in dup_result.all()]
+    dups = [(row.ip_address, row.connector_id) for row in dup_result.all()]
+    dup_ips = {ip for ip, _ in dups}
 
     removed = 0
-    for ip in dup_ips:
-        # Get all entries for this IP, ordered newest first
+    for ip, connector_id in dups:
+        # Get this firewall's entries for this IP, ordered newest first
+        same_firewall = (
+            FirewallBlocklist.connector_id.is_(None)
+            if connector_id is None
+            else FirewallBlocklist.connector_id == connector_id
+        )
         entries_result = await db.execute(
             select(FirewallBlocklist)
-            .where(FirewallBlocklist.ip_address == ip)
+            .where(FirewallBlocklist.ip_address == ip, same_firewall)
             .order_by(FirewallBlocklist.pushed_at.desc().nullslast(), FirewallBlocklist.id.desc())
         )
         entries = entries_result.scalars().all()

@@ -56,13 +56,27 @@ interface BlocklistEntry {
   expires_at: string | null
   status: string
   error_message: string | null
+  firewalls?: {
+    connector_id: string | null
+    connector_name: string | null
+    connector_type: string | null
+    status: string
+    pushed_at: string | null
+    error_message: string | null
+  }[]
 }
+
+const banStatusClass = (status: string) =>
+  status === 'pushed' ? 'bg-green-500/10 text-green-600 dark:text-green-400' :
+  status === 'pending' ? 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400' :
+  'bg-slate-500/10 text-muted-foreground'
 
 const typeLabels: Record<string, string> = {
   routeros: 'MikroTik RouterOS',
   unifi: 'Ubiquiti UniFi',
   pfsense: 'pfSense (untested)',
   opnsense: 'OPNsense (untested)',
+  cloudflare: 'Cloudflare',
 }
 
 const typeColors: Record<string, string> = {
@@ -70,6 +84,7 @@ const typeColors: Record<string, string> = {
   unifi: 'bg-cyan-500/10 text-brand',
   pfsense: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
   opnsense: 'bg-purple-500/10 text-brand-2',
+  cloudflare: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
 }
 
 export default function FirewallsPage() {
@@ -454,16 +469,28 @@ export default function FirewallsPage() {
             </div>
           ) : (
             blocklist.map((entry) => (
-              <div key={entry.id} className="rounded-xl border border-border bg-card p-4 flex items-center justify-between">
-                <div>
+              <div key={entry.ip_address} className="rounded-xl border border-border bg-card p-4 flex items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <IpAddress ip={entry.ip_address} />
-                  <span className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
-                    entry.status === 'pushed' ? 'bg-green-500/10 text-green-600 dark:text-green-400' :
-                    entry.status === 'pending' ? 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400' :
-                    'bg-slate-500/10 text-muted-foreground'
-                  }`}>
-                    {entry.status}
-                  </span>
+                  {entry.firewalls && entry.firewalls.length > 0 ? (
+                    entry.firewalls.map((fw) => (
+                      <span
+                        key={fw.connector_id ?? 'none'}
+                        className={`text-xs px-2 py-0.5 rounded-full ${banStatusClass(fw.status)}`}
+                        title={[
+                          fw.connector_type ? typeLabels[fw.connector_type] ?? fw.connector_type : 'No firewall',
+                          fw.pushed_at ? `pushed ${formatDate(fw.pushed_at)}` : fw.status,
+                          fw.error_message,
+                        ].filter(Boolean).join(' · ')}
+                      >
+                        {fw.connector_name ?? 'unassigned'}: {fw.status}
+                      </span>
+                    ))
+                  ) : (
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${banStatusClass(entry.status)}`}>
+                      {entry.status}
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {entry.pushed_at ? `Pushed: ${formatDate(entry.pushed_at)}` : 'Pending'}
@@ -564,17 +591,28 @@ export default function FirewallsPage() {
                 <label className="block text-sm font-medium mb-2">Type</label>
                 <select
                   value={formType}
-                  onChange={(e) => setFormType(e.target.value)}
+                  onChange={(e) => {
+                    const type = e.target.value
+                    setFormType(type)
+                    if (type === 'cloudflare') {
+                      setFormHost('api.cloudflare.com')
+                      if (formAddressList === 'Ghostwire Block') setFormAddressList('ghostwire_block')
+                    } else if (formHost === 'api.cloudflare.com') {
+                      setFormHost('')
+                      if (formAddressList === 'ghostwire_block') setFormAddressList('Ghostwire Block')
+                    }
+                  }}
                   className="w-full px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
                 >
                   <option value="unifi">Ubiquiti UniFi</option>
                   <option value="routeros">MikroTik RouterOS (untested)</option>
                   <option value="pfsense">pfSense (untested)</option>
                   <option value="opnsense">OPNsense (untested)</option>
+                  <option value="cloudflare">Cloudflare</option>
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              {formType !== 'cloudflare' && <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium mb-2">Host</label>
                   <input
@@ -601,7 +639,24 @@ export default function FirewallsPage() {
                     }
                   />
                 </div>
-              </div>
+              </div>}
+
+              {/* Cloudflare: an account IP list blocked by a WAF custom rule in each zone */}
+              {formType === 'cloudflare' && (
+                <div>
+                  <label className="block text-sm font-medium mb-2">API Token (optional)</label>
+                  <input
+                    type="password"
+                    value={formApiKey}
+                    onChange={(e) => setFormApiKey(e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
+                    placeholder={editingConnector ? '(unchanged)' : 'Leave empty to use the Cloudflare DNS provider token'}
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Needs Zone → Zone WAF → Edit and Account → Account Filter Lists → Edit, besides Zone Read
+                  </p>
+                </div>
+              )}
 
               {/* RouterOS uses username/password */}
               {formType === 'routeros' && (
@@ -705,20 +760,22 @@ export default function FirewallsPage() {
               <div>
                 <label className="block text-sm font-medium mb-2">
                   {formType === 'routeros' ? 'Address List Name' :
-                   formType === 'unifi' ? 'Address List Base Name' : 'Alias Name'}
+                   formType === 'unifi' ? 'Address List Base Name' :
+                   formType === 'cloudflare' ? 'IP List Name' : 'Alias Name'}
                 </label>
                 <input
                   type="text"
                   value={formAddressList}
                   onChange={(e) => setFormAddressList(e.target.value)}
                   className="w-full px-4 py-2 rounded-lg border border-input bg-background focus:outline-hidden focus:ring-2 focus:ring-primary"
-                  placeholder={formType === 'unifi' ? 'Ghostwire Block' : 'ghostwire-blocked'}
+                  placeholder={formType === 'unifi' ? 'Ghostwire Block' : formType === 'cloudflare' ? 'ghostwire_block' : 'ghostwire-blocked'}
                 />
                 <p className="text-xs text-muted-foreground mt-1">
                   {formType === 'routeros' && 'Address list in IP → Firewall → Address Lists'}
                   {formType === 'unifi' && 'Base name — two lists and two policies are created automatically:'}
                   {formType === 'pfsense' && 'Firewall alias name for blocked IPs'}
                   {formType === 'opnsense' && 'Firewall alias name for blocked IPs'}
+                  {formType === 'cloudflare' && 'Account IP list (lowercase letters, numbers and _). In every zone, the custom rule "Ghostwire Block" blocks it: created if there is room, or an existing rule with that name gets the list added. IPv6 is banned as its /64.'}
                 </p>
                 {formType === 'unifi' && formAddressList && (
                   <div className="mt-2 rounded-lg border border-border bg-muted/50 p-3 space-y-1 text-xs text-muted-foreground">

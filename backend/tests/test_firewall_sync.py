@@ -174,3 +174,73 @@ async def test_unreachable_firewall_is_left_alone_for_the_rest_of_the_pass(db_se
     rows = (await db_session.execute(select(FirewallBlocklist))).scalars().all()
     assert {r.status for r in rows} == {"pending"}
     assert sum(1 for r in rows if r.error_message and "timed out" in r.error_message) == 3
+
+
+@pytest.mark.asyncio
+async def test_auto_ban_reaches_every_firewall_and_unblock_leaves_none(
+    client, auth_headers, db_session, firewall, monkeypatch, push_signal
+):
+    router, router_fw = firewall
+    edge = FirewallConnector(name="Cloudflare", connector_type="cloudflare", host="api.cloudflare.com", enabled=True)
+    db_session.add(edge)
+    await db_session.commit()
+    router_id, edge_id = router.id, edge.id
+    router_name, router_type = router.name, router.connector_type
+    edge_fw = FakeFirewall()
+    fakes = {router_id: router_fw, edge_id: edge_fw}
+    monkeypatch.setattr(firewall_service, "get_connector", lambda c: fakes[c.id])
+
+    await _auto_ban(db_session, "34.96.39.30")
+    await db_session.commit()
+    assert await firewall_service.sync_blocklist(db_session, notify=False) == {"synced": 2, "failed": 0}
+    assert router_fw.ips == edge_fw.ips == {"34.96.39.30"}
+    db_session.expire_all()
+    rows = (await db_session.execute(select(FirewallBlocklist))).scalars().all()
+    assert sorted((r.connector_id, r.status) for r in rows) == sorted([(router_id, "pushed"), (edge_id, "pushed")])
+
+    # Nothing left to push.
+    assert await firewall_service.sync_blocklist(db_session, notify=False) == {"synced": 0, "failed": 0}
+
+    # The blocklist shows the IP once, with where it stands on each firewall.
+    r = await client.get("/api/firewalls/blocklist/all", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    [listed] = [e for e in r.json() if e["ip_address"] == "34.96.39.30"]
+    assert listed["status"] == "pushed"
+    assert sorted((f["connector_name"], f["connector_type"], f["status"]) for f in listed["firewalls"]) == [
+        ("Cloudflare", "cloudflare", "pushed"),
+        (router_name, router_type, "pushed"),
+    ]
+
+    r = await client.post("/api/waf/actors/34.96.39.30/unblock", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["firewalls_removed"] == 2
+    assert router_fw.ips == edge_fw.ips == set()
+
+
+@pytest.mark.asyncio
+async def test_sync_button_takes_only_its_own_firewalls_share(
+    client, auth_headers, db_session, firewall, monkeypatch, push_signal
+):
+    router, router_fw = firewall
+    edge = FirewallConnector(name="Cloudflare", connector_type="cloudflare", host="api.cloudflare.com", enabled=True)
+    db_session.add(edge)
+    await db_session.commit()
+    router_id, edge_id = router.id, edge.id
+    edge_fw = FakeFirewall()
+    fakes = {router_id: router_fw, edge_id: edge_fw}
+    monkeypatch.setattr(firewall_service, "get_connector", lambda c: fakes[c.id])
+    monkeypatch.setattr("app.api.routes.firewalls.get_firewall_connector", lambda c: fakes[c.id])
+
+    await _auto_ban(db_session, "34.96.39.30")
+    await db_session.commit()
+    r = await client.post(f"/api/firewalls/{router_id}/sync", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert router_fw.ips == {"34.96.39.30"} and edge_fw.ips == set()
+
+    db_session.expire_all()
+    rows = (await db_session.execute(select(FirewallBlocklist))).scalars().all()
+    assert sorted((r.connector_id, r.status) for r in rows) == sorted([(router_id, "pushed"), (edge_id, "pending")])
+
+    # The background push then gives Cloudflare its share.
+    assert await firewall_service.sync_blocklist(db_session, notify=False) == {"synced": 1, "failed": 0}
+    assert edge_fw.ips == {"34.96.39.30"}

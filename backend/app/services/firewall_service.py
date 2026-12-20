@@ -1,8 +1,9 @@
-"""Firewall connector services for RouterOS, UniFi, pfSense, OPNsense."""
+"""Firewall connector services for RouterOS, UniFi, pfSense, OPNsense and Cloudflare."""
 
 import asyncio
 import ipaddress
 import logging
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -868,6 +869,298 @@ class OPNsenseConnector(BaseFirewallConnector):
         return []
 
 
+CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
+
+
+class CloudflareConnector(BaseFirewallConnector):
+    """Cloudflare: bans go into an account IP list that one WAF custom rule per zone blocks.
+
+    Cloudflare sees a proxied site's visitors before they reach this server, so a ban
+    here stops them at the edge; the router only sees Cloudflare's addresses for them.
+
+    The list is ``address_list_name`` made Cloudflare-safe (default ``ghostwire_block``).
+    In every zone the token can see, the custom rule described as RULE_NAME blocks
+    ``ip.src in $<list>``. The Free plan allows five custom rules, often all used, so an
+    existing rule with that description is adopted: the list check is added to its
+    expression with "or", keeping whatever else it already blocked.
+
+    Lists take IPv6 only as /64 or wider, so an IPv6 address is banned as its /64.
+
+    The token is the connector's API key or, when that is empty, the enabled Cloudflare
+    DNS provider's. It needs Zone WAF Edit and Account Filter Lists Edit (the API calls
+    them "Zone WAF Write" and "Account Rule Lists Write") besides Zone Read.
+    """
+
+    RULE_NAME = "Ghostwire Block"
+
+    def __init__(self, connector: FirewallConnector):
+        super().__init__(connector)
+        self._account_id: str | None = None
+        self._list_id: str | None = None
+        self._rules_checked = False
+
+    def _list_name(self) -> str:
+        name = re.sub(r"[^a-z0-9_]+", "_", (self.connector.address_list_name or "ghostwire_block").lower())
+        return name.strip("_")[:50] or "ghostwire_block"
+
+    @staticmethod
+    def _list_item(ip: str) -> str:
+        addr = ipaddress.ip_address(ip.strip())
+        if isinstance(addr, ipaddress.IPv6Address):
+            return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+        return str(addr)
+
+    async def _token(self) -> str | None:
+        if self.connector.api_key:
+            return decrypt_data(self.connector.api_key)
+        from app.core.database import AsyncSessionLocal
+        from app.models.dns_provider import DnsProvider
+
+        async with AsyncSessionLocal() as db:
+            provider = (
+                (
+                    await db.execute(
+                        select(DnsProvider)
+                        .where(DnsProvider.provider_type == "cloudflare", DnsProvider.enabled == True)
+                        .order_by(DnsProvider.created_at)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+        if not provider or not provider.api_key:
+            return None
+        try:
+            return decrypt_data(provider.api_key)
+        except Exception:
+            return provider.api_key
+
+    async def _client(self) -> httpx.AsyncClient:
+        token = await self._token()
+        if not token:
+            raise RuntimeError("No Cloudflare API token: give this firewall one, or add a Cloudflare DNS provider")
+        return httpx.AsyncClient(base_url=CLOUDFLARE_API, headers={"Authorization": f"Bearer {token}"}, timeout=20)
+
+    @staticmethod
+    def _ok(resp: httpx.Response) -> dict:
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if not data.get("success"):
+            err = (data.get("errors") or [{}])[0]
+            raise RuntimeError(
+                f"Cloudflare: {err.get('message') or f'HTTP {resp.status_code}'} (code {err.get('code')})"
+            )
+        return data
+
+    async def _zones(self, c: httpx.AsyncClient) -> list[dict]:
+        zones = self._ok(await c.get("/zones", params={"per_page": 50}))["result"]
+        if not zones:
+            raise RuntimeError("Cloudflare: the token can't see any zones (it needs Zone Read)")
+        self._account_id = zones[0]["account"]["id"]
+        return zones
+
+    async def _get_list_id(self, c: httpx.AsyncClient, create: bool = True) -> str | None:
+        if self._list_id:
+            return self._list_id
+        if not self._account_id:
+            await self._zones(c)
+        name = self._list_name()
+        for lst in self._ok(await c.get(f"/accounts/{self._account_id}/rules/lists"))["result"]:
+            if lst["name"] == name:
+                self._list_id = lst["id"]
+                return self._list_id
+        if not create:
+            return None
+        body = {"name": name, "kind": "ip", "description": "IPs banned by Ghostwire Proxy"}
+        self._list_id = self._ok(await c.post(f"/accounts/{self._account_id}/rules/lists", json=body))["result"]["id"]
+        logger.info("Cloudflare: created IP list '%s'", name)
+        return self._list_id
+
+    async def _wait(self, c: httpx.AsyncClient, result: dict) -> None:
+        """List changes run as bulk operations; wait for this one to finish."""
+        op = (result or {}).get("operation_id")
+        if not op:
+            return
+        for _ in range(30):
+            status = self._ok(await c.get(f"/accounts/{self._account_id}/rules/lists/bulk_operations/{op}"))["result"]
+            if status.get("status") == "completed":
+                return
+            if status.get("status") == "failed":
+                raise RuntimeError(f"Cloudflare: list update failed: {status.get('error')}")
+            await asyncio.sleep(1)
+        raise RuntimeError("Cloudflare: list update still running after 30 s")
+
+    async def _find_items(self, c: httpx.AsyncClient, item: str) -> list[dict]:
+        rows = self._ok(
+            await c.get(f"/accounts/{self._account_id}/rules/lists/{self._list_id}/items", params={"search": item})
+        )["result"]
+        return [r for r in rows if r.get("ip") == item]
+
+    async def _ensure_rules(self, c: httpx.AsyncClient, zones: list[dict]) -> list[dict]:
+        """Make every zone's RULE_NAME rule block the list; returns a finding per zone."""
+        check = f"(ip.src in ${self._list_name()})"
+        findings = []
+        for zone in zones:
+            base = f"/zones/{zone['id']}/rulesets"
+            resp = await c.get(f"{base}/phases/http_request_firewall_custom/entrypoint")
+            rule_body = {"description": self.RULE_NAME, "action": "block", "expression": check, "enabled": True}
+            if resp.status_code == 404:
+                self._ok(
+                    await c.put(f"{base}/phases/http_request_firewall_custom/entrypoint", json={"rules": [rule_body]})
+                )
+                findings.append({"item": zone["name"], "status": "ok", "detail": f"Created rule '{self.RULE_NAME}'"})
+                continue
+            ruleset = self._ok(resp)["result"]
+            rule = next((r for r in ruleset.get("rules", []) if r.get("description") == self.RULE_NAME), None)
+            if rule is None:
+                self._ok(await c.post(f"{base}/{ruleset['id']}/rules", json=rule_body))
+                findings.append({"item": zone["name"], "status": "ok", "detail": f"Created rule '{self.RULE_NAME}'"})
+            elif f"${self._list_name()}" not in rule.get("expression", ""):
+                rule_body["expression"] = f"({rule['expression']}) or {check}"
+                rule_body["enabled"] = rule.get("enabled", True)
+                self._ok(await c.patch(f"{base}/{ruleset['id']}/rules/{rule['id']}", json=rule_body))
+                findings.append(
+                    {"item": zone["name"], "status": "ok", "detail": f"Added the list to rule '{self.RULE_NAME}'"}
+                )
+            else:
+                state = "ok" if rule.get("enabled", True) else "warning"
+                detail = f"Rule '{self.RULE_NAME}' blocks the list" + ("" if state == "ok" else " but is turned off")
+                findings.append({"item": zone["name"], "status": state, "detail": detail})
+        self._rules_checked = True
+        return findings
+
+    async def _prepare(self, c: httpx.AsyncClient) -> None:
+        if not self._rules_checked:
+            zones = await self._zones(c)
+            await self._get_list_id(c)
+            await self._ensure_rules(c, zones)
+
+    async def test_connection(self) -> dict:
+        findings: list[dict] = []
+        try:
+            async with await self._client() as c:
+                zones = await self._zones(c)
+                findings.append(
+                    {"item": "API token", "status": "ok", "detail": f"Zones: {', '.join(z['name'] for z in zones)}"}
+                )
+                list_id = await self._get_list_id(c, create=False)
+                findings.append(
+                    {"item": "IP list", "status": "ok", "detail": f"'{self._list_name()}' found"}
+                    if list_id
+                    else {
+                        "item": "IP list",
+                        "status": "missing",
+                        "detail": f"'{self._list_name()}' not found — will be created on first sync/block",
+                    }
+                )
+                for zone in zones:
+                    resp = await c.get(f"/zones/{zone['id']}/rulesets/phases/http_request_firewall_custom/entrypoint")
+                    rules = [] if resp.status_code == 404 else self._ok(resp)["result"].get("rules", [])
+                    rule = next((r for r in rules if r.get("description") == self.RULE_NAME), None)
+                    if rule and f"${self._list_name()}" in rule.get("expression", ""):
+                        findings.append(
+                            {"item": zone["name"], "status": "ok", "detail": f"Rule '{self.RULE_NAME}' found"}
+                        )
+                    else:
+                        findings.append(
+                            {
+                                "item": zone["name"],
+                                "status": "missing",
+                                "detail": f"Rule '{self.RULE_NAME}' {'found; the list will be added to it' if rule else 'not found — will be created'} on first sync/block ({len(rules)} custom rules now)",
+                            }
+                        )
+            return {"success": True, "info": f"Connected to Cloudflare ({len(zones)} zone(s))", "findings": findings}
+        except Exception as e:
+            return {"success": False, "error": str(e), "findings": findings}
+
+    async def ensure_firewall_rule(self) -> dict:
+        try:
+            async with await self._client() as c:
+                zones = await self._zones(c)
+                await self._get_list_id(c)
+                results = await self._ensure_rules(c, zones)
+            return {"success": True, "results": results, "message": f"'{self.RULE_NAME}' blocks the list in every zone"}
+        except Exception as e:
+            logger.error(f"Cloudflare ensure_firewall_rule failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def add_to_blocklist(self, ip: str, comment: str = "") -> tuple[bool, str]:
+        result = await self.add_many_to_blocklist([ip], comment)
+        return result[ip]
+
+    async def add_many_to_blocklist(self, ips: list[str], comment: str = "") -> dict[str, tuple[bool, str]]:
+        """Add several IPs in one list operation (a first Sync pushes hundreds)."""
+        try:
+            async with await self._client() as c:
+                await self._prepare(c)
+                have: set[str] = set()
+                cursor = None
+                while True:
+                    params = {"per_page": 500, **({"cursor": cursor} if cursor else {})}
+                    data = self._ok(
+                        await c.get(f"/accounts/{self._account_id}/rules/lists/{self._list_id}/items", params=params)
+                    )
+                    have.update(r.get("ip") for r in data["result"])
+                    cursor = (data.get("result_info") or {}).get("cursors", {}).get("after")
+                    if not cursor:
+                        break
+                items = {ip: self._list_item(ip) for ip in ips}
+                new = sorted({item for item in items.values() if item not in have})
+                if new:
+                    body = [{"ip": item, "comment": (comment or "Ghostwire ban")[:500]} for item in new]
+                    result = self._ok(
+                        await c.post(f"/accounts/{self._account_id}/rules/lists/{self._list_id}/items", json=body)
+                    )["result"]
+                    await self._wait(c, result)
+            return {ip: (True, f"{item} on Cloudflare list '{self._list_name()}'") for ip, item in items.items()}
+        except Exception as e:
+            logger.error(f"Cloudflare: adding {len(ips)} IP(s) failed: {e}")
+            return {ip: (False, str(e)) for ip in ips}
+
+    async def remove_from_blocklist(self, ip: str) -> bool:
+        try:
+            async with await self._client() as c:
+                await self._zones(c)
+                if not await self._get_list_id(c, create=False):
+                    return True
+                rows = await self._find_items(c, self._list_item(ip))
+                if rows:
+                    result = self._ok(
+                        await c.request(
+                            "DELETE",
+                            f"/accounts/{self._account_id}/rules/lists/{self._list_id}/items",
+                            json={"items": [{"id": r["id"]} for r in rows]},
+                        )
+                    )["result"]
+                    await self._wait(c, result)
+            return True
+        except Exception as e:
+            logger.error(f"Cloudflare: removing {ip} failed: {e}")
+            return False
+
+    async def get_blocklist(self) -> list[str]:
+        try:
+            async with await self._client() as c:
+                await self._zones(c)
+                if not await self._get_list_id(c, create=False):
+                    return []
+                ips, cursor = [], None
+                while True:
+                    params = {"per_page": 500, **({"cursor": cursor} if cursor else {})}
+                    data = self._ok(
+                        await c.get(f"/accounts/{self._account_id}/rules/lists/{self._list_id}/items", params=params)
+                    )
+                    ips += [r.get("ip") for r in data["result"]]
+                    cursor = (data.get("result_info") or {}).get("cursors", {}).get("after")
+                    if not cursor:
+                        return ips
+        except Exception as e:
+            logger.error(f"Cloudflare: reading the list failed: {e}")
+            return []
+
+
 def get_connector(connector: FirewallConnector) -> BaseFirewallConnector:
     """Factory to get the appropriate connector instance."""
     connectors = {
@@ -875,11 +1168,53 @@ def get_connector(connector: FirewallConnector) -> BaseFirewallConnector:
         "unifi": UniFiConnector,
         "pfsense": PfSenseConnector,
         "opnsense": OPNsenseConnector,
+        "cloudflare": CloudflareConnector,
     }
     cls = connectors.get(connector.connector_type)
     if not cls:
         raise ValueError(f"Unknown connector type: {connector.connector_type}")
     return cls(connector)
+
+
+async def assign_to_firewalls(
+    db: AsyncSession, pending: list[FirewallBlocklist], connectors: list[FirewallConnector]
+) -> list[FirewallBlocklist]:
+    """Give each firewall its own row for a ban that names none; returns the rows to push.
+
+    A ban the threat system queues is for every firewall. Split into a row per firewall,
+    each is pushed, retried and unblocked (remove_everywhere) on its own, and the
+    blocklist records where the ban stands on the router, the Cloudflare WAF and so on.
+    """
+    pending = list(pending)
+    for entry in [e for e in pending if e.connector_id is None]:
+        on = set(
+            (
+                await db.execute(
+                    select(FirewallBlocklist.connector_id).where(
+                        FirewallBlocklist.ip_address == entry.ip_address,
+                        FirewallBlocklist.status.in_(["pending", "pushed"]),
+                        FirewallBlocklist.connector_id.is_not(None),
+                    )
+                )
+            ).scalars()
+        )
+        missing = [c for c in connectors if c.id not in on]
+        if not missing:
+            entry.status = "skipped"
+            entry.error_message = "Already on every firewall"
+            pending.remove(entry)
+            continue
+        entry.connector_id = missing[0].id
+        for connector in missing[1:]:
+            row = FirewallBlocklist(
+                threat_actor_id=entry.threat_actor_id,
+                ip_address=entry.ip_address,
+                connector_id=connector.id,
+                status="pending",
+            )
+            db.add(row)
+            pending.append(row)
+    return pending
 
 
 async def sync_blocklist(db: AsyncSession, connector_id: str | None = None, notify: bool = True) -> dict:
@@ -893,11 +1228,16 @@ async def sync_blocklist(db: AsyncSession, connector_id: str | None = None, noti
     and a pass that is cut short keeps what it did. A firewall that fails
     MAX_FAILURES_PER_PASS pushes in a row is skipped for the rest of the pass; its
     entries stay pending for the next one.
+
+    A ban the threat system queues names no firewall: it is for all of them. Each
+    enabled firewall gets its own row for it first, so each is pushed, retried and
+    later unblocked (remove_everywhere) on its own; one row shared by two firewalls
+    recorded only the last, and an unblock left the IP on the other.
     """
     query = select(FirewallBlocklist).where(FirewallBlocklist.status == "pending").order_by(FirewallBlocklist.id)
     if connector_id:
         query = query.where(FirewallBlocklist.connector_id == connector_id)
-    pending = (await db.execute(query)).scalars().all()
+    pending = list((await db.execute(query)).scalars().all())
     if not pending:
         return {"synced": 0, "failed": 0}
 
@@ -907,53 +1247,55 @@ async def sync_blocklist(db: AsyncSession, connector_id: str | None = None, noti
     connectors = (await db.execute(conn_query)).scalars().all()
     if not connectors:
         return {"synced": 0, "failed": 0}
+    by_id = {c.id: c for c in connectors}
+
+    pending = await assign_to_firewalls(db, pending, connectors)
+    await db.commit()
 
     synced = 0
     failed = 0
-    failures_in_a_row = dict.fromkeys((c.id for c in connectors), 0)
+    failures_in_a_row = dict.fromkeys(by_id, 0)
+    instances: dict[str, BaseFirewallConnector] = {}
 
     for entry in pending:
+        connector = by_id.get(entry.connector_id)
+        if connector is None or failures_in_a_row[connector.id] >= MAX_FAILURES_PER_PASS:
+            continue  # its firewall is turned off, or not answering this pass
         if not is_bannable(entry.ip_address):
             entry.status = "skipped"
             entry.error_message = "Not a public address; never pushed to a firewall"
             await db.commit()
             continue
-        for connector in connectors:
-            if failures_in_a_row[connector.id] >= MAX_FAILURES_PER_PASS:
-                continue
-            try:
-                success, response_msg = await get_connector(connector).add_to_blocklist(
-                    entry.ip_address, "Ghostwire threat score block"
-                )
-            except Exception as e:
-                success, response_msg = False, f"{connector.name}: {e}"
-            entry.raw_response = response_msg  # Always store vendor response
-            if success:
-                now = datetime.now(UTC)
-                entry.status = "pushed"
-                entry.pushed_at = now
-                entry.connector_id = connector.id
-                entry.error_message = None
-                connector.last_sync_at = now
-                failures_in_a_row[connector.id] = 0
-                synced += 1
-                if notify:
-                    try:
-                        from app.services.push_service import push_service
+        try:
+            instance = instances.setdefault(connector.id, get_connector(connector))
+            success, response_msg = await instance.add_to_blocklist(entry.ip_address, "Ghostwire threat score block")
+        except Exception as e:
+            success, response_msg = False, f"{connector.name}: {e}"
+        entry.raw_response = response_msg  # Always store vendor response
+        if success:
+            now = datetime.now(UTC)
+            entry.status = "pushed"
+            entry.pushed_at = now
+            entry.error_message = None
+            connector.last_sync_at = now
+            failures_in_a_row[connector.id] = 0
+            synced += 1
+            if notify:
+                try:
+                    from app.services.push_service import push_service
 
-                        await push_service.notify_ip_blocked(
-                            ip=entry.ip_address,
-                            reason=f"Blocked on {connector.name} ({connector.connector_type})",
-                            duration="firewall ban",
-                        )
-                    except Exception as push_err:
-                        logger.debug(f"Push notification skipped: {push_err}")
-            else:
-                entry.status = "pending"
-                entry.error_message = (response_msg or f"Failed to push to {connector.name} (no details)")[:500]
-                failures_in_a_row[connector.id] += 1
-                failed += 1
-                logger.warning("Firewall push failed: %s → %s: %s", entry.ip_address, connector.name, response_msg)
+                    await push_service.notify_ip_blocked(
+                        ip=entry.ip_address,
+                        reason=f"Blocked on {connector.name} ({connector.connector_type})",
+                        duration="firewall ban",
+                    )
+                except Exception as push_err:
+                    logger.debug(f"Push notification skipped: {push_err}")
+        else:
+            entry.error_message = (response_msg or f"Failed to push to {connector.name} (no details)")[:500]
+            failures_in_a_row[connector.id] += 1
+            failed += 1
+            logger.warning("Firewall push failed: %s → %s: %s", entry.ip_address, connector.name, response_msg)
         await db.commit()
 
     return {"synced": synced, "failed": failed}

@@ -18,7 +18,7 @@ class FirewallConnectorCreate(BaseModel):
     @field_validator('connector_type')
     @classmethod
     def validate_connector_type(cls, v: str) -> str:
-        valid = ('routeros', 'unifi', 'pfsense', 'opnsense')
+        valid = ('routeros', 'unifi', 'pfsense', 'opnsense', 'cloudflare')
         if v not in valid:
             raise ValueError(f'Connector type must be one of: {", ".join(valid)}')
         return v
@@ -53,7 +53,20 @@ class FirewallConnectorResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FirewallBanStatus(BaseModel):
+    """Where one banned IP stands on one firewall (router, Cloudflare WAF, ...)."""
+
+    connector_id: str | None
+    connector_name: str | None
+    connector_type: str | None
+    status: str
+    pushed_at: datetime | None
+    error_message: str | None
+
+
 class FirewallBlocklistResponse(BaseModel):
+    """One banned IP. The top-level fields summarise it; ``firewalls`` has each firewall's row."""
+
     id: str
     threat_actor_id: str | None
     ip_address: str
@@ -62,5 +75,6 @@ class FirewallBlocklistResponse(BaseModel):
     expires_at: datetime | None
     status: str
     error_message: str | None
+    firewalls: list[FirewallBanStatus] = []
 
     model_config = ConfigDict(from_attributes=True)
