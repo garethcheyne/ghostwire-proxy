@@ -187,3 +187,50 @@ class TestApplyPreset:
         assert "items_created" in result
         assert "items" in result
         assert isinstance(result["items"], list)
+
+
+class TestUploadRulePattern:
+    """The WAF sees the URL only (path + "?" + query string, also percent-decoded), so the
+    "Dangerous Executable Extensions" rule must not match ordinary script and page URLs."""
+
+    @staticmethod
+    def _pattern():
+        import re
+
+        rule = next(r for r in get_preset("waf-file-upload")["rules"] if r["name"] == "Dangerous Executable Extensions")
+        return re.compile(rule["pattern"])
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            "/upload.php?file=shell.php",
+            "/x?filename=evil.php5",
+            "/a?upload=x.aspx&b=1",
+            "/dl?path=../cmd.exe",
+            "/f?file=a.php%00.jpg",
+            "/x?attachment_name=run.bat",
+            "/api?FilePath=c.jsp",
+            "/a?upload_file[]=x.php",
+            "/a?dest_path=y.cgi",
+        ],
+    )
+    def test_matches_an_executable_in_a_file_parameter(self, target):
+        assert self._pattern().search(target)
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            "/script.js?",
+            "/recorder.js?",
+            "/_next/static/chunks/1wn--tu7zyxu1.js?",
+            "/swagger/static/swagger-initializer.js?",
+            "/api/websites/x/pageviews?startAt=1&url=https://example.com",
+            "/index.php?page=1",
+            "/?redirect=/admin.php",
+            "/x?file=report.pdf",
+            "/x?profile=a.php",
+            "/x?q=file.php",
+        ],
+    )
+    def test_leaves_ordinary_urls_alone(self, target):
+        assert not self._pattern().search(target)
