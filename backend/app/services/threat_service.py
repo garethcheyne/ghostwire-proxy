@@ -319,15 +319,20 @@ async def apply_response(
                 FirewallBlocklist.status.in_(["pending", "pushed"]),
             )
         )
-        from app.services.firewall_service import is_bannable
+        from app.services.firewall_service import PUSH_REQUESTED, is_bannable
 
-        if not existing.scalars().first() and is_bannable(actor.ip_address):
+        current = existing.scalars().first()
+        if not current and is_bannable(actor.ip_address):
             blocklist_entry = FirewallBlocklist(
                 threat_actor_id=actor.id,
                 ip_address=actor.ip_address,
                 status="pending",
             )
             db.add(blocklist_entry)
+            current = blocklist_entry
+        if current is not None and current.status == "pending":
+            # Pushed to the firewall as soon as this session commits (firewall-push task).
+            db.info[PUSH_REQUESTED] = True
 
     logger.info(f"Threat response: {action} applied to {actor.ip_address} (score: {actor.threat_score})")
 

@@ -1,5 +1,6 @@
 """Firewall Sync pushes already-blocked IPs, unblock takes them off, LAN addresses are never pushed."""
 
+import httpx
 import pytest
 from app.api.routes import firewalls as firewall_routes
 from app.models.firewall import FirewallBlocklist, FirewallConnector
@@ -92,3 +93,84 @@ async def test_firewall_ban_refuses_private_addresses(client, auth_headers, fire
     )
     assert r.status_code == 400
     assert fake.ips == set()
+
+
+@pytest.fixture
+def push_signal():
+    firewall_service._push_wanted.clear()
+    yield firewall_service._push_wanted
+    firewall_service._push_wanted.clear()
+
+
+async def _auto_ban(db_session, ip):
+    from app.services.threat_service import apply_response
+
+    actor = ThreatActor(ip_address=ip, current_status="monitored", threat_score=260)
+    db_session.add(actor)
+    await db_session.flush()
+    await apply_response(db_session, actor, "firewall_ban")
+    return actor
+
+
+@pytest.mark.asyncio
+async def test_auto_ban_wakes_the_firewall_push_on_commit(db_session, firewall, push_signal):
+    connector, fake = firewall
+    connector_id = connector.id
+    await _auto_ban(db_session, "34.34.254.53")
+    # Not before the commit: the push task would look before the entry is there.
+    assert not push_signal.is_set()
+    await db_session.commit()
+    assert push_signal.is_set()
+
+    assert await firewall_service.wait_for_push_request(0.1) is True
+    assert not push_signal.is_set()
+    result = await firewall_service.sync_blocklist(db_session, notify=False)
+    assert result == {"synced": 1, "failed": 0}
+    assert fake.ips == {"34.34.254.53"}
+    db_session.expire_all()
+    entry = (await db_session.execute(select(FirewallBlocklist))).scalar_one()
+    assert (entry.status, entry.connector_id) == ("pushed", connector_id)
+
+
+@pytest.mark.asyncio
+async def test_rolled_back_ban_does_not_wake_the_push(db_session, firewall, push_signal):
+    await _auto_ban(db_session, "34.34.254.53")
+    await db_session.rollback()
+    await db_session.commit()
+    assert not push_signal.is_set()
+
+
+@pytest.mark.asyncio
+async def test_private_address_ban_queues_nothing(db_session, firewall, push_signal):
+    await _auto_ban(db_session, "192.168.0.1")
+    await db_session.commit()
+    assert not push_signal.is_set()
+    assert (await db_session.execute(select(FirewallBlocklist))).first() is None
+
+
+@pytest.mark.asyncio
+async def test_wait_for_push_request_times_out(push_signal):
+    assert await firewall_service.wait_for_push_request(0.05) is False
+
+
+@pytest.mark.asyncio
+async def test_unreachable_firewall_is_left_alone_for_the_rest_of_the_pass(db_session, firewall, monkeypatch):
+    calls = []
+
+    class DownFirewall:
+        async def add_to_blocklist(self, ip, comment=""):
+            calls.append(ip)
+            raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(firewall_service, "get_connector", lambda c: DownFirewall())
+    ips = [f"34.80.0.{n}" for n in range(1, 7)]
+    db_session.add_all(FirewallBlocklist(ip_address=ip, status="pending") for ip in ips)
+    await db_session.commit()
+
+    result = await firewall_service.sync_blocklist(db_session, notify=False)
+    assert len(calls) == firewall_service.MAX_FAILURES_PER_PASS
+    assert result == {"synced": 0, "failed": firewall_service.MAX_FAILURES_PER_PASS}
+    db_session.expire_all()
+    rows = (await db_session.execute(select(FirewallBlocklist))).scalars().all()
+    assert {r.status for r in rows} == {"pending"}
+    assert sum(1 for r in rows if r.error_message and "timed out" in r.error_message) == 3

@@ -444,6 +444,38 @@ async def lifespan(app: FastAPI):
     health_task = asyncio.create_task(health_check_loop())
     logger.info("Started upstream health monitoring task")
 
+    # Send automatic bans to the connected firewalls as they happen
+    from app.services.firewall_service import sync_blocklist, wait_for_push_request
+
+    async def firewall_push_loop():
+        """Push pending firewall bans: the moment one is committed, and every minute.
+
+        A threat-score ban only queues its IP as "pending". Before this task, nothing
+        sent it to the firewall until someone pressed Sync, so bans waited hours or
+        days. The minute pass retries any the firewall refused or couldn't be reached for.
+        """
+        await asyncio.sleep(20)
+        while True:
+            heartbeat(job="firewall-push")
+            try:
+                async with job("firewall-push"), AsyncSessionLocal() as session:
+                    result = await sync_blocklist(session, notify=False)
+                if result["synced"] or result["failed"]:
+                    logger.info("Firewall push: %d pushed, %d failed", result["synced"], result["failed"])
+            except asyncio.CancelledError:
+                logger.info("Firewall push task cancelled")
+                break
+            except Exception as e:
+                logger.error(f"Error pushing bans to firewalls: {e}")
+            try:
+                await wait_for_push_request(60)
+            except asyncio.CancelledError:
+                logger.info("Firewall push task cancelled")
+                break
+
+    firewall_push_task = asyncio.create_task(firewall_push_loop())
+    logger.info("Started firewall push task")
+
     # Refresh the CDN edge ranges nginx trusts for real-client-IP headers
     from app.services.trusted_proxy_service import refresh_ranges
 
@@ -1129,6 +1161,7 @@ async def lifespan(app: FastAPI):
     retention_task.cancel()
     certificate_renewal_task.cancel()
     health_task.cancel()
+    firewall_push_task.cancel()
     trusted_proxy_task.cancel()
     report_task.cancel()
     backup_watchdog_task.cancel()
@@ -1139,6 +1172,7 @@ async def lifespan(app: FastAPI):
         backup_watchdog_task,
         container_update_task,
         traffic_rollup_task,
+        firewall_push_task,
         analytics_settings_task,
         agent_detection_settings_task,
         lan_gateway_task,
