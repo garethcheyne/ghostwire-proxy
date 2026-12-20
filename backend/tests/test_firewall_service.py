@@ -130,7 +130,7 @@ class TestRouterOSConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="password"):
+            with patch("app.services.firewalls.routeros.decrypt_data", return_value="password"):
                 result = await connector.test_connection()
 
         assert result["success"] is True
@@ -146,7 +146,7 @@ class TestRouterOSConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="password"):
+            with patch("app.services.firewalls.routeros.decrypt_data", return_value="password"):
                 result = await connector.test_connection()
 
         assert result["success"] is False
@@ -160,7 +160,7 @@ class TestRouterOSConnector:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                 side_effect=Exception("Connection refused")
             )
-            with patch("app.services.firewall_service.decrypt_data", return_value="password"):
+            with patch("app.services.firewalls.routeros.decrypt_data", return_value="password"):
                 result = await connector.test_connection()
 
         assert result["success"] is False
@@ -176,7 +176,7 @@ class TestRouterOSConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.put = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="password"):
+            with patch("app.services.firewalls.routeros.decrypt_data", return_value="password"):
                 result = await connector.add_to_blocklist("192.0.2.1", "Test block")
 
         assert result[0] is True
@@ -241,7 +241,7 @@ class TestUniFiConnector:
                     zones_response,
                 ]
             )
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="api_key"):
                 result = await connector.test_connection()
 
         assert result["success"] is True
@@ -292,7 +292,7 @@ class TestUniFiConnector:
                     zones_response,
                 ]
             )
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="api_key"):
                 result = await connector.test_connection()
 
         assert result["success"] is True
@@ -312,7 +312,7 @@ class TestUniFiConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="bad_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="bad_key"):
                 result = await connector.test_connection()
 
         assert result["success"] is False
@@ -358,7 +358,7 @@ class TestUniFiConnector:
             client_mock.post = AsyncMock()
             client_mock.put = AsyncMock(return_value=update_response)
 
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="api_key"):
                 result = await connector.add_to_blocklist("10.0.0.1", "Test")
 
         assert result[0] is True
@@ -431,7 +431,7 @@ class TestUniFiConnector:
             )
             client_mock.put = AsyncMock(return_value=update_response)
 
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="api_key"):
                 result = await connector.add_to_blocklist("2001:db8::1", "Test IPv6")
 
         assert result[0] is True
@@ -476,7 +476,7 @@ class TestUniFiConnector:
             client_mock.post = AsyncMock()  # shouldn't be called
             client_mock.put = AsyncMock(return_value=update_response)
 
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.unifi.decrypt_data", return_value="api_key"):
                 result = await connector.remove_from_blocklist("10.0.0.5")
 
         assert result is True
@@ -526,7 +526,7 @@ class TestPfSenseConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.pfsense.decrypt_data", return_value="api_key"):
                 result = await connector.test_connection()
 
         assert result["success"] is True
@@ -545,7 +545,7 @@ class TestOPNsenseConnector:
 
         with patch("httpx.AsyncClient") as mock_client:
             mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-            with patch("app.services.firewall_service.decrypt_data", return_value="api_key"):
+            with patch("app.services.firewalls.opnsense.decrypt_data", return_value="api_key"):
                 result = await connector.test_connection()
 
         assert result["success"] is True

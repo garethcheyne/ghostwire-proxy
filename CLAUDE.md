@@ -44,6 +44,9 @@ Ghostwire Proxy is a Nginx Proxy Manager alternative - a reverse proxy managemen
   suite files: change them in ghostwire-suite, then copy. `otel/nginx.yaml` is Proxy-only.
 - The getter is `app.services.ghostwire_analytics.get_config()` (memory, refreshed on save and every
   60 s); the UI's is `src/lib/analytics-config.ts` (reads `/api/internal/analytics-config`).
+- Background loops live in `backend/app/background/` (one module per area) and are listed in its
+  `LOOPS`, which main.py's lifespan starts and stops. Firewall connectors are one module each in
+  `backend/app/services/firewalls/`; `firewall_service` decides what is pushed and when.
 - New background loops: `heartbeat(job="name")` each pass and `async with job("name"):` around the
   work. Never instrument `/api/internal/*` (OpenResty calls it per proxied request).
 

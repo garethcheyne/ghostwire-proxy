@@ -17,13 +17,15 @@ An IP ban stops one scanner. Scanners on the big clouds come back from a neighbo
 
 Router firewalls are left out on purpose: a cloud's network announces thousands of address ranges, more than a router's list holds.
 
+On Cloudflare, Ghostwire only ever changes the `ip.src.asnum` condition it added itself, at the end of the rule. If you adopted an existing **Ghostwire Block** rule that already matched networks of its own, those conditions are left as they are. A Cloudflare rule's expression is limited in length, so at most 300 networks can be banned.
+
 The tab's **Where bans apply** table shows each one's state. The ASN database (DB-IP's free *IP to ASN Lite*, CC BY 4.0) is downloaded with the country database and refreshed monthly; until the first download finishes the proxy can't enforce network bans.
 
 Requests from trusted IPs (**Settings**) and the LAN gateway are never refused.
 
 ## Banning a Network
 
-Type an AS number (`396982` or `AS396982`) or an IP address on that network. The form shows the network's name and how many attackers Ghostwire has seen from it, then **Ban network** bans it. A reason is optional and kept with the ban.
+Banning and unbanning need an admin; other users see the list. Type an AS number (`396982` or `AS396982`) or an IP address on that network (an address range such as `203.0.113.0/24` isn't accepted). The form shows the network's name and how many attackers Ghostwire has seen from it, then **Ban network** bans it. A reason is optional and kept with the ban.
 
 From the [Security Overview](./security-overview.md), an attack's **Who** panel has **Ban this network**, which opens the form filled in.
 

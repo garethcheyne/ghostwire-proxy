@@ -1,6 +1,6 @@
 """Delivery of scheduled report emails.
 
-Runs from a background loop in main.py, checking once an hour. Each schedule
+Runs from a background loop (app/background/data.py), checking once an hour. Each schedule
 records its own `last_sent_at`, and the due check compares against that rather
 than against "did this tick land in the right minute" — so a restart, a slow
 tick or a container that was down at 07:00 doesn't silently skip a report.

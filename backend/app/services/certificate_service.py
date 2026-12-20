@@ -224,8 +224,8 @@ async def renew_and_deploy_certificate(cert_id: str) -> tuple[bool, str]:
     regenerate the nginx vhost configs, and reload nginx.
 
     This is the single place that should be used to renew a certificate —
-    both the manual "Renew" button and the automatic renewal loop in
-    main.py call this, so the deploy step (which was previously only ever
+    both the manual "Renew" button and the automatic renewal loop
+    (app/background/system.py) call this, so the deploy step (which was previously only ever
     triggered from the API route as a one-off background task) always runs.
     Opens its own DB session so it's safe to call from a background task or
     a scheduler loop that doesn't already have one.
