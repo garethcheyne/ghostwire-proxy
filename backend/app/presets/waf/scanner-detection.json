@@ -56,11 +56,11 @@
     {
       "name": "Admin Panel Enumeration",
       "category": "probe",
-      "pattern": "(?i)(/admin/?$|/login/?$|/dashboard/?$|/panel/?$|/console/?$|/manager/?$|/cpanel|/webmail|/portal/?$|/backend/?$)",
+      "pattern": "(?i)(/admin/?$|/panel/?$|/console/?$|/manager/?$|/cpanel|/webmail|/portal/?$|/backend/?$)",
       "severity": "low",
       "action": "log",
       "enabled": true,
-      "description": "Logs attempts to find common admin panel URLs. Set to log since these may be legitimate paths."
+      "description": "Logs attempts to find common admin panel URLs. Set to log since these may be legitimate paths. /login and /dashboard are left out: most self-hosted apps sign in and land there, and each hit raises the visitor's score."
     }
   ]
 }
