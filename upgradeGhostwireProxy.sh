@@ -291,6 +291,8 @@ plan_git() {
 }
 
 update_code() {
+  # Where the checkout was, so a run that stops before Deploy can put it back (restore_code).
+  CODE_FROM=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     git stash push --quiet -m "$SCRIPT_NAME $STAMP"
     warn "Local changes to tracked files were stashed (git stash list)."
@@ -303,6 +305,18 @@ update_code() {
       || fail "$BRANCH has commits that aren't on origin/$BRANCH; sort that out by hand. Nothing is restarted."
   fi
   ok "Code is at $(version_at HEAD)."
+  # Checked here, not only in Pre-flight: a release with a broken compose file stops before Build,
+  # and on_exit puts the code back, so the next run's Pre-flight isn't stuck on this one's file.
+  docker compose config -q > /dev/null 2>&1 \
+    || fail "$(version_at HEAD)'s docker-compose.yml doesn't parse (docker compose config says why). Nothing was restarted."
+}
+
+# Back to the commit that is running (CURRENT_COMMIT), as update_code found the checkout: used when a
+# run stops after Update code but before Deploy, so the code always matches what runs.
+restore_code() {
+  [ -n "${CODE_FROM:-}" ] && [ -n "${CURRENT_COMMIT:-}" ] || return 1
+  git checkout --quiet "$CODE_FROM" || return 1
+  [ "$(git rev-parse HEAD)" = "$CURRENT_COMMIT" ] || git reset --quiet --keep "$CURRENT_COMMIT"
 }
 
 # ── Docker ──────────────────────────────────────────────────────────────────────────────────────
@@ -899,7 +913,16 @@ on_exit() {
   local code=$?
   app_cleanup || true
   [ -n "${CVE_WORK:-}" ] && rm -rf "${CVE_WORK:?}"
-  if [ "$code" -ne 0 ] && [ "${CHANGED:-false}" = true ]; then
+  if [ "$code" -ne 0 ] && [ "${CHANGED:-false}" = true ] && [ "${DEPLOYING:-false}" = false ] && [ -n "${CODE_FROM:-}" ]; then
+    # Stopped in Update code or Build: nothing was restarted, so only the code needs to go back.
+    echo ""
+    if restore_code; then
+      info "Nothing was restarted, and the code is back at $CURRENT_LABEL."
+    else
+      warn "Couldn't put the code back at $CURRENT_LABEL; do it by hand: git checkout ${CURRENT_COMMIT:-?}"
+    fi
+    notify "upgrade to ${TARGET_LABEL:-?} FAILED before anything was restarted; still on $CURRENT_LABEL. Log: ${LOG:-none}"
+  elif [ "$code" -ne 0 ] && [ "${CHANGED:-false}" = true ]; then
     echo ""
     info "To go back to $CURRENT_LABEL:  ./$SCRIPT_NAME --rollback"
     [ -n "${BACKUP_FILE:-}" ] && info "Database backup:  $BACKUP_FILE"
@@ -958,6 +981,7 @@ main() {
   ROTATE_DB=$ROTATE_ONLY ROTATED_DB=false OLD_DB_PASSWORD="" ENV_BACKUP=""
   APP_NAME=$(basename "$PROJECT_DIR")
   CURRENT_COMMIT="" CURRENT_LABEL="" TARGET_LABEL="" CHANGED=false UP_TO_DATE=false
+  CODE_FROM="" DEPLOYING=false
   CVE_MITIGATIONS="" CVE_PYTHON_SERVICE="" CVE_API="" CVE_WORK="" CVE_RAN=false CVE_SUMMARY="" CVE_REF=""
   CVE_APPLY="" CVE_REAPPLY="" CVE_REVERT="" CVE_EXPOSED="" CVE_REPORT=""
   app_settings
@@ -1048,6 +1072,7 @@ main() {
   app_build
 
   step 6 "Deploy"
+  DEPLOYING=true
   notify "upgrading $CURRENT_LABEL → $TARGET_LABEL"
   [ "$ROTATE_DB" = true ] && rotate_db_password
   app_deploy
