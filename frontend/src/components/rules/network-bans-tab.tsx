@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ContentSkeleton, LoadError } from '@/components/load-state'
 import { useConfirm } from '@/components/confirm-dialog'
 import { useDebounced } from '@/lib/use-debounced'
+import { useSession } from '@/lib/auth-client'
 import { formatDateTime } from '@/lib/utils'
 import {
   type NetworkAttackers,
@@ -33,6 +34,9 @@ function attackers(a: NetworkAttackers) {
  */
 export function NetworkBansTab({ initial = '' }: { initial?: string }) {
   const { data, isLoading, isError, refetch } = useNetworkBans()
+  // Banning, unbanning and the ban form's lookup are admin-only in the API.
+  const { data: session } = useSession()
+  const isAdmin = session?.user?.role === 'admin'
 
   if (isLoading) return <ContentSkeleton rows={4} />
   if (isError || !data) return <LoadError what="banned networks" onRetry={() => refetch()} />
@@ -45,9 +49,9 @@ export function NetworkBansTab({ initial = '' }: { initial?: string }) {
         them at the edge. A ban that would cut off your own access is refused.
       </p>
       <Enforcement e={data.enforcement} />
-      <AddBan initial={initial} />
-      <Suggestions />
-      <Banned data={data} />
+      {isAdmin && <AddBan initial={initial} />}
+      <Suggestions canBan={isAdmin} />
+      <Banned data={data} canUnban={isAdmin} />
     </div>
   )
 }
@@ -118,8 +122,12 @@ function AddBan({ initial }: { initial: string }) {
   const q = useDebounced(query.trim(), 400)
   const lookup = useNetworkLookup(q)
   const ban = useBanNetwork()
-  const found = q && !lookup.isError ? lookup.data : undefined
-  const lookupError = (lookup.error as (Error & { response?: { data?: { detail?: string } } }) | null)?.response?.data?.detail
+  // Not placeholder data: while a new lookup runs, the last one's answer is still shown by
+  // react-query (keepPreviousData), and banning it would ban the wrong network.
+  const found = q && !lookup.isError && !lookup.isPlaceholderData ? lookup.data : undefined
+  const detail = (lookup.error as (Error & { response?: { data?: { detail?: unknown } } }) | null)?.response?.data?.detail
+  // FastAPI's own validation errors are a list of objects, not a sentence.
+  const lookupError = lookup.isError ? (typeof detail === 'string' ? detail : 'Couldn’t look that up. Try an AS number or an IP address.') : null
 
   const submit = () => {
     if (!found) return
@@ -146,6 +154,7 @@ function AddBan({ initial }: { initial: string }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoComplete="off"
+            maxLength={64}
           />
         </div>
         <div className="space-y-2">
@@ -162,7 +171,7 @@ function AddBan({ initial }: { initial: string }) {
 
       {q && (
         <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-          {lookup.isFetching && !found ? (
+          {lookup.isFetching && !lookup.isError ? (
             <span className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Looking it up…</span>
           ) : lookupError ? (
             <span className="text-red-600 dark:text-red-400">{lookupError}</span>
@@ -186,7 +195,7 @@ function AddBan({ initial }: { initial: string }) {
 
       <Button
         onClick={submit}
-        disabled={!found || found.banned || !!found.not_bannable || ban.isPending || q !== query.trim()}
+        disabled={!found || found.banned || !!found.not_bannable || ban.isPending || lookup.isFetching || q !== query.trim()}
       >
         {ban.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
         Ban network
@@ -195,7 +204,7 @@ function AddBan({ initial }: { initial: string }) {
   )
 }
 
-function Suggestions() {
+function Suggestions({ canBan }: { canBan: boolean }) {
   const { data = [] } = useNetworkSuggestions()
   const ban = useBanNetwork()
   const confirm = useConfirm()
@@ -238,9 +247,11 @@ function Suggestions() {
               <TableCell className="hidden text-right sm:table-cell">{s.events.toLocaleString()}</TableCell>
               <TableCell className="hidden text-sm md:table-cell">{s.last_seen ? formatDateTime(s.last_seen) : '—'}</TableCell>
               <TableCell className="pr-4 sm:pr-6">
-                <Button size="sm" variant="outline" onClick={() => onBan(s.asn, s.name)} disabled={ban.isPending}>
-                  <Ban className="h-4 w-4" /> Ban
-                </Button>
+                {canBan && (
+                  <Button size="sm" variant="outline" onClick={() => onBan(s.asn, s.name)} disabled={ban.isPending}>
+                    <Ban className="h-4 w-4" /> Ban
+                  </Button>
+                )}
               </TableCell>
             </TableRow>
           ))}
@@ -250,7 +261,7 @@ function Suggestions() {
   )
 }
 
-function Banned({ data }: { data: NetworkBanList }) {
+function Banned({ data, canUnban }: { data: NetworkBanList; canUnban: boolean }) {
   const unban = useUnbanNetwork()
   const confirm = useConfirm()
 
@@ -289,22 +300,24 @@ function Banned({ data }: { data: NetworkBanList }) {
                   {b.created_by && <div className="text-xs text-muted-foreground">{b.created_by}</div>}
                 </TableCell>
                 <TableCell className="pr-4 sm:pr-6">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Unban AS${b.asn}`}
-                    disabled={unban.isPending}
-                    onClick={async () => {
-                      const ok = await confirm({
-                        title: `Unban AS${b.asn}?`,
-                        description: `${b.name ?? 'This network'} will reach your sites again, apart from addresses that are banned on their own.`,
-                        confirmLabel: 'Unban',
-                      })
-                      if (ok) unban.mutate(b)
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {canUnban && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Unban AS${b.asn}`}
+                      disabled={unban.isPending}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: `Unban AS${b.asn}?`,
+                          description: `${b.name ?? 'This network'} will reach your sites again, apart from addresses that are banned on their own.`,
+                          confirmLabel: 'Unban',
+                        })
+                        if (ok) unban.mutate(b)
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

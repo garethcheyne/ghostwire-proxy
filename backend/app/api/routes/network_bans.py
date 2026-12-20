@@ -4,7 +4,8 @@ import ipaddress
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin_user, get_current_user
@@ -105,7 +106,8 @@ async def network_ban_suggestions(
 async def lookup_network(
     request: Request,
     q: str = Query(..., min_length=1, max_length=64, description="AS number or IP address"),
-    current_user: User = Depends(get_current_user),
+    # Admins only: it's the ban form's check, and its reasons describe who signs in from where.
+    current_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
     """What banning this network would mean: its name, attackers, and any reason not to."""
@@ -137,6 +139,12 @@ async def create_network_ban(
     reason = await network_ban.why_not_bannable(db, asn, get_client_ip(request))
     if reason:
         raise HTTPException(status_code=422, detail=reason)
+    if (await db.execute(select(func.count(NetworkBan.id)))).scalar_one() >= network_ban.MAX_BANNED_NETWORKS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{network_ban.MAX_BANNED_NETWORKS} networks are banned already, as many as a Cloudflare "
+            "rule holds; unban one first.",
+        )
 
     ban = NetworkBan(asn=asn, name=payload.name or name, reason=payload.reason, created_by=current_user.id)
     db.add(ban)
@@ -154,7 +162,11 @@ async def create_network_ban(
     )
     # Cloudflare firewalls get it at the firewall-push task's next pass, which this wakes.
     db.info[PUSH_REQUESTED] = True
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:  # banned by someone else since the check above
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"AS{asn} is already banned") from None
     await db.refresh(ban)
     return {"id": ban.id, "asn": ban.asn, "name": ban.name, "reason": ban.reason}
 

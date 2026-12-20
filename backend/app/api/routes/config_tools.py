@@ -121,7 +121,7 @@ async def preview_config(
                 servers = [_server_ns(v) for v in current.values()]
             locations = list(existing.locations)
     except ValidationError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_validation_detail(e)) from e
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_validation_detail(e)) from e
 
     # Related rows the generator reads, loaded for the (possibly changed) ids.
     access_list = None
@@ -135,7 +135,7 @@ async def preview_config(
         ).scalar_one_or_none()
         if access_list is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="access_list_id: no such access list"
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="access_list_id: no such access list"
             )
     auth_wall = None
     if values.get("auth_wall_id"):
@@ -144,7 +144,7 @@ async def preview_config(
         ).scalar_one_or_none()
         if auth_wall is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="auth_wall_id: no such auth wall"
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="auth_wall_id: no such auth wall"
             )
     cert = None
     if values.get("ssl_enabled") and values.get("certificate_id"):
@@ -153,7 +153,7 @@ async def preview_config(
         ).scalar_one_or_none()
         if cert is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="certificate_id: no such certificate"
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="certificate_id: no such certificate"
             )
 
     cert_has_data = bool(cert and cert.certificate and cert.certificate_key)
@@ -188,7 +188,7 @@ async def preview_config(
         rendered = generate_server_block(host, cert)
     except Exception as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Could not render config: {e}"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Could not render config: {e}"
         ) from e
     finally:
         # Nothing here may be saved.

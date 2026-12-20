@@ -58,7 +58,7 @@ def _enforce_lb_rules(method: str | None, servers) -> None:
     """Refuse an upstream group nginx would reject (or that can't serve)."""
     errors, _warnings = check_lb_rules(method, servers)
     if errors:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=" ".join(errors))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=" ".join(errors))
 
 
 _HEALTH_FIELDS = ("last_check_at", "last_error", "last_latency_ms")
@@ -96,7 +96,7 @@ def _replace_upstream_servers(host: ProxyHost, items: list[UpstreamServerUpsert]
 
 async def _check_group(db: AsyncSession, group_id: str | None) -> None:
     if group_id is not None and await db.get(ProxyHostGroup, group_id) is None:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Group not found")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Group not found")
 
 
 async def _next_sort_order(db: AsyncSession, group_id: str | None) -> int:
@@ -630,7 +630,7 @@ async def update_upstream_server(
     changes = server_data.model_dump(exclude_unset=True)
     for field in ("host", "port", "weight", "max_fails", "fail_timeout", "backup", "down", "enabled"):
         if field in changes and changes[field] is None:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"{field} can't be null")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{field} can't be null")
     moved = ("host" in changes and changes["host"] != server.host) or (
         "port" in changes and changes["port"] != server.port
     )

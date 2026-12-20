@@ -443,9 +443,9 @@ def _check_config_setting(key: str, value) -> None:
         try:
             _check_redirect_url(str(value))
         except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from None
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from None
     if key == "default_site_behavior" and value not in (None, "congratulations", "redirect", "404", "444"):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown default site behavior")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unknown default site behavior")
 
 
 @router.put("/{key}", response_model=SettingResponse)

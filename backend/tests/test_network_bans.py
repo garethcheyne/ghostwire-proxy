@@ -37,6 +37,9 @@ async def _attackers(db, asn, name, ips, status="perm_blocked"):
 def test_parse_asn():
     assert [network_ban.parse_asn(v) for v in (15169, "15169", "AS15169", "as15169 Google LLC")] == [15169] * 4
     assert network_ban.parse_asn("Google") is None and network_ban.parse_asn(0) is None
+    # Addresses, ranges and ports are not AS numbers with something after them.
+    for not_asn in ("203.0.113.0/24", "2001:db8::/32", "300.1.1.1", "1.2.3.4:443", "15169x", True):
+        assert network_ban.parse_asn(not_asn) is None, not_asn
     assert network_ban.is_reserved(64512) and network_ban.is_reserved(4200000001) and not network_ban.is_reserved(15169)
 
 
@@ -83,6 +86,7 @@ async def test_bans_that_would_lock_you_out_are_refused(client, auth_headers, db
     await db_session.commit()
     r = await client.post("/api/network-bans/", json={"asn": 4771}, headers=auth_headers)
     assert r.status_code == 422 and "signed in" in r.json()["detail"]
+    assert "118.93.10.5" not in r.json()["detail"]  # the reason doesn't give their address away
 
     # The network the request comes from.
     db_session.add(IpEnrichment(ip_address="1.1.1.1", asn="AS13335", as_name="Cloudflare"))
@@ -99,6 +103,9 @@ async def test_bans_that_would_lock_you_out_are_refused(client, auth_headers, db
 async def test_regular_users_can_look_but_not_ban(client, user_auth_headers):
     assert (await client.get("/api/network-bans/", headers=user_auth_headers)).status_code == 200
     r = await client.post("/api/network-bans/", json={"asn": 15169}, headers=user_auth_headers)
+    assert r.status_code == 403
+    # The lookup is the ban form's check; its reasons say where people sign in from.
+    r = await client.get("/api/network-bans/lookup", params={"q": "AS15169"}, headers=user_auth_headers)
     assert r.status_code == 403
     assert (await client.get("/api/network-bans/")).status_code == 401
 
@@ -133,21 +140,54 @@ async def test_cloudflare_rule_carries_the_networks(cloudflare):  # noqa: F811
             {"id": "r1", "description": "Ghostwire Block", "action": "block", "expression": "(ip.src eq 20.184.35.52)"}
         ]
     )
-    ok, _ = await connector.sync_asns([GOOGLE_CLOUD, 14061])
-    assert ok
+
+    async def sync(asns):  # as network_ban.sync_connector does: send, then record what was sent
+        ok, detail = await connector.sync_asns(asns)
+        assert ok, detail
+        connector.connector.asn_synced = ",".join(str(a) for a in asns)
+
+    await sync([GOOGLE_CLOUD, 14061])
     assert fake.rules[0]["expression"] == (
         "((ip.src eq 20.184.35.52)) or (ip.src in $ghostwire_block) or (ip.src.asnum in {14061 396982})"
     )
-    ok, _ = await connector.sync_asns([14061])
-    assert fake.rules[0]["expression"].endswith(" or (ip.src.asnum in {14061})")
-    ok, _ = await connector.sync_asns([])
+    await sync([14061])
+    assert fake.rules[0]["expression"].endswith("$ghostwire_block) or (ip.src.asnum in {14061})")
+    await sync([])
     assert fake.rules[0]["expression"] == "((ip.src eq 20.184.35.52)) or (ip.src in $ghostwire_block)"
 
     # An IP sync leaves the networks alone.
-    await connector.sync_asns([15169])
+    await sync([15169])
     connector._rules_checked = False
     await connector.add_to_blocklist("203.0.113.9")
-    assert fake.rules[0]["expression"].endswith(" or (ip.src.asnum in {15169})")
+    assert fake.rules[0]["expression"].endswith("$ghostwire_block) or (ip.src.asnum in {15169})")
+
+
+@pytest.mark.asyncio
+async def test_an_adopted_rules_own_network_conditions_are_kept(cloudflare):  # noqa: F811
+    mine = "(ip.geoip.country eq \"CN\") or (ip.src.asnum in {14061 16509})"
+    connector, fake = cloudflare(
+        rules=[{"id": "r1", "description": "Ghostwire Block", "action": "block", "expression": mine}]
+    )
+    await connector.add_to_blocklist("203.0.113.9")
+    ok, _ = await connector.sync_asns([])  # nothing banned: nothing of theirs is removed
+    assert ok and fake.rules[0]["expression"] == f"({mine}) or (ip.src in $ghostwire_block)"
+    connector.connector.asn_synced = ""
+    ok, _ = await connector.sync_asns([GOOGLE_CLOUD])
+    connector.connector.asn_synced = str(GOOGLE_CLOUD)
+    assert (
+        fake.rules[0]["expression"]
+        == f"({mine}) or (ip.src in $ghostwire_block) or (ip.src.asnum in {{{GOOGLE_CLOUD}}})"
+    )
+    ok, _ = await connector.sync_asns([])
+    assert fake.rules[0]["expression"] == f"({mine}) or (ip.src in $ghostwire_block)"
+
+
+@pytest.mark.asyncio
+async def test_a_rule_created_between_syncs_gets_the_networks(cloudflare):  # noqa: F811
+    connector, fake = cloudflare(rules=[])
+    connector.connector.asn_synced = f"14061,{GOOGLE_CLOUD}"  # sent before; this zone's rule is new
+    await connector.add_to_blocklist("203.0.113.9")
+    assert fake.rules[-1]["expression"] == "(ip.src in $ghostwire_block) or (ip.src.asnum in {14061 396982})"
 
 
 @pytest.mark.asyncio
@@ -170,6 +210,14 @@ async def test_push_task_only_calls_cloudflare_when_the_list_changes(db_session,
     await db_session.commit()
 
     async with TestSessionLocal() as db:
+        # Nothing banned and nothing ever sent: Cloudflare isn't called at all (an upgrade with
+        # no bans must not create lists and rules, or fail every pass on a full Free plan).
+        ban = (await db.execute(select(NetworkBan))).scalar_one()
+        await db.delete(ban)
+        await db.commit()
+        assert await network_ban.sync_cloudflare(db) == {"synced": 0, "failed": 0} and calls == []
+        db.add(NetworkBan(asn=GOOGLE_CLOUD))
+        await db.commit()
         assert await network_ban.sync_cloudflare(db) == {"synced": 1, "failed": 0}
         assert await network_ban.sync_cloudflare(db) == {"synced": 0, "failed": 0}
         db.add(NetworkBan(asn=14061))
@@ -197,3 +245,31 @@ async def test_cloudflare_failure_is_retried_next_pass(db_session, monkeypatch):
         since = datetime.now(UTC) - timedelta(minutes=1)
         cf = (await db.execute(select(FirewallConnector).where(FirewallConnector.name == "CF"))).scalar_one()
         assert cf.asn_synced == str(GOOGLE_CLOUD) and cf.last_sync_at >= since
+
+
+@pytest.mark.asyncio
+async def test_bans_stop_at_what_a_cloudflare_rule_holds(client, auth_headers, db_session, monkeypatch):
+    monkeypatch.setattr(network_ban, "MAX_BANNED_NETWORKS", 1)
+    db_session.add(NetworkBan(asn=14061))
+    await db_session.commit()
+    r = await client.post("/api/network-bans/", json={"asn": GOOGLE_CLOUD}, headers=auth_headers)
+    assert r.status_code == 422 and "unban one first" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_the_sync_button_always_sends_and_records_it(db_session, monkeypatch):
+    calls = []
+
+    class Fake:
+        async def sync_asns(self, asns):
+            calls.append(asns)
+            return True, "ok"
+
+    monkeypatch.setattr("app.services.firewall_service.get_connector", lambda c: Fake())
+    cf = FirewallConnector(name="CF", connector_type="cloudflare", host="x", asn_synced=str(GOOGLE_CLOUD))
+    db_session.add_all([cf, NetworkBan(asn=GOOGLE_CLOUD)])
+    await db_session.commit()
+    async with TestSessionLocal() as db:
+        assert await network_ban.sync_connector(db, cf.id) == (None, "up to date", 1)
+        assert await network_ban.sync_connector(db, cf.id, force=True) == (True, "ok", 1)
+    assert calls == [[GOOGLE_CLOUD]]

@@ -78,6 +78,7 @@ def cloudflare(monkeypatch):
         model.host = "api.cloudflare.com"
         model.port = model.username = model.api_key = model.site_id = None
         model.address_list_name = "ghostwire_block"
+        model.asn_synced = None  # no banned networks sent yet
         connector = get_connector(model)
 
         async def client():

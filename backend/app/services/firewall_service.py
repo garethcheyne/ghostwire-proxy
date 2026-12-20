@@ -1002,21 +1002,38 @@ class CloudflareConnector(BaseFirewallConnector):
         )["result"]
         return [r for r in rows if r.get("ip") == item]
 
-    # The clause banned networks add to the rule (network_ban). Always the last "or" part,
-    # written and rewritten only by Ghostwire, so it can be found and replaced.
-    _ASN_CLAUSE = re.compile(r"\s+or\s+\(ip\.src\.asnum in \{[\d ]*\}\)")
+    def _synced_asns(self) -> list[int] | None:
+        """The networks last sent to this firewall (``asn_synced``), or None if never."""
+        raw = self.connector.asn_synced
+        if raw is None:
+            return None
+        return [int(a) for a in raw.split(",") if a.strip().isdigit()]
+
+    @staticmethod
+    def _asn_clause(asns: list[int]) -> str:
+        return f" or (ip.src.asnum in {{{' '.join(str(a) for a in sorted(set(asns)))}}})"
 
     def _expression(self, current: str | None, asns: list[int] | None) -> str:
         """The rule's expression: ``current`` (whatever else it blocks is kept) with the list
-        check added if missing, and the ASN clause set to ``asns`` (None: left as it is)."""
+        check added if missing, and ending in the banned-networks clause for ``asns``.
+
+        ``asns`` None means the networks last sent (``asn_synced``), so a rule created or
+        repaired between syncs gets them straight away. Only the exact clause Ghostwire last
+        wrote is replaced, and only at the end: an adopted rule's own ASN conditions are kept.
+        """
         check = f"(ip.src in ${self._list_name()})"
+        previous = self._synced_asns()
         expression = current or check
-        if asns is not None:
-            expression = self._ASN_CLAUSE.sub("", expression)
+        if current and previous:
+            numbers = r"\s+".join(str(a) for a in sorted(set(previous)))
+            ours = re.compile(r"\s+or\s+\(ip\.src\.asnum in \{\s*" + numbers + r"\s*\}\)\s*\Z")
+            expression = ours.sub("", expression)
+        if asns is None:
+            asns = previous or []
         if f"${self._list_name()}" not in expression:
             expression = f"({expression}) or {check}"
         if asns:
-            expression += f" or (ip.src.asnum in {{{' '.join(str(a) for a in sorted(set(asns)))}}})"
+            expression += self._asn_clause(asns)
         return expression
 
     async def _ensure_rules(self, c: httpx.AsyncClient, zones: list[dict], asns: list[int] | None = None) -> list[dict]:

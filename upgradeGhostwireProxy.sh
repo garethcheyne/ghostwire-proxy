@@ -295,6 +295,7 @@ update_code() {
   CODE_FROM=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     git stash push --quiet -m "$SCRIPT_NAME $STAMP"
+    STASHED=true
     warn "Local changes to tracked files were stashed (git stash list)."
   fi
   if [ -n "$REF" ]; then
@@ -307,8 +308,11 @@ update_code() {
   ok "Code is at $(version_at HEAD)."
   # Checked here, not only in Pre-flight: a release with a broken compose file stops before Build,
   # and on_exit puts the code back, so the next run's Pre-flight isn't stuck on this one's file.
-  docker compose config -q > /dev/null 2>&1 \
-    || fail "$(version_at HEAD)'s docker-compose.yml doesn't parse (docker compose config says why). Nothing was restarted."
+  local why
+  if ! why=$(docker compose config -q 2>&1); then
+    printf '%s\n' "$why" | sed 's/^/    /'
+    fail "$(version_at HEAD)'s docker-compose.yml doesn't parse (above). Nothing was restarted."
+  fi
 }
 
 # Back to the commit that is running (CURRENT_COMMIT), as update_code found the checkout: used when a
@@ -316,7 +320,24 @@ update_code() {
 restore_code() {
   [ -n "${CODE_FROM:-}" ] && [ -n "${CURRENT_COMMIT:-}" ] || return 1
   git checkout --quiet "$CODE_FROM" || return 1
-  [ "$(git rev-parse HEAD)" = "$CURRENT_COMMIT" ] || git reset --quiet --keep "$CURRENT_COMMIT"
+  [ "$(git rev-parse HEAD)" = "$CURRENT_COMMIT" ] || git reset --quiet --keep "$CURRENT_COMMIT" || return 1
+  if [ "${STASHED:-false}" = true ]; then
+    git stash pop --quiet && STASHED=false \
+      || warn "Your stashed local changes didn't apply cleanly; they're still in git stash list."
+  fi
+  return 0
+}
+
+# After a failed Build: a build re-points each image tag as that service finishes, so tags can name
+# new-version images while the old ones run. Point them back at the running images (kept as
+# :previous by snapshot_images), so a later docker compose up doesn't start half a new version.
+retag_running_images() {
+  local pair image
+  for pair in ${SNAPSHOT:-}; do
+    image=${pair#*=}
+    docker image inspect "${image%:*}:previous" > /dev/null 2>&1 && docker tag "${image%:*}:previous" "$image"
+  done
+  return 0
 }
 
 # ── Docker ──────────────────────────────────────────────────────────────────────────────────────
@@ -916,8 +937,11 @@ on_exit() {
   if [ "$code" -ne 0 ] && [ "${CHANGED:-false}" = true ] && [ "${DEPLOYING:-false}" = false ] && [ -n "${CODE_FROM:-}" ]; then
     # Stopped in Update code or Build: nothing was restarted, so only the code needs to go back.
     echo ""
+    retag_running_images
     if restore_code; then
       info "Nothing was restarted, and the code is back at $CURRENT_LABEL."
+    elif [ "$CODE_FROM" != "${CURRENT_COMMIT:-}" ]; then
+      warn "Couldn't put the code back at $CURRENT_LABEL; do it by hand: git checkout $CODE_FROM && git reset --keep ${CURRENT_COMMIT:-?}"
     else
       warn "Couldn't put the code back at $CURRENT_LABEL; do it by hand: git checkout ${CURRENT_COMMIT:-?}"
     fi
@@ -981,7 +1005,7 @@ main() {
   ROTATE_DB=$ROTATE_ONLY ROTATED_DB=false OLD_DB_PASSWORD="" ENV_BACKUP=""
   APP_NAME=$(basename "$PROJECT_DIR")
   CURRENT_COMMIT="" CURRENT_LABEL="" TARGET_LABEL="" CHANGED=false UP_TO_DATE=false
-  CODE_FROM="" DEPLOYING=false
+  CODE_FROM="" DEPLOYING=false STASHED=false
   CVE_MITIGATIONS="" CVE_PYTHON_SERVICE="" CVE_API="" CVE_WORK="" CVE_RAN=false CVE_SUMMARY="" CVE_REF=""
   CVE_APPLY="" CVE_REAPPLY="" CVE_REVERT="" CVE_EXPOSED="" CVE_REPORT=""
   app_settings
@@ -1072,9 +1096,10 @@ main() {
   app_build
 
   step 6 "Deploy"
-  DEPLOYING=true
   notify "upgrading $CURRENT_LABEL → $TARGET_LABEL"
   [ "$ROTATE_DB" = true ] && rotate_db_password
+  # From here containers restart: a failure is rolled back, not just the code put back.
+  DEPLOYING=true
   app_deploy
 
   step 7 "Health check"

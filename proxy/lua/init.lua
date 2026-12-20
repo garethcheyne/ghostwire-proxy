@@ -49,9 +49,11 @@ local function init_geoip()
     end
     file:close()
 
-    local init_ok, err = pcall(geo.init, geoip_path)
-    if not init_ok then
-        ngx.log(ngx.WARN, "GeoIP init failed: ", err or "unknown error")
+    -- Named explicitly: the module shares one table between this and the "asn" profile, and
+    -- init() reports a file it can't open as (nil, err), not by raising.
+    local init_ok, ready, err = pcall(geo.init, { country = geoip_path })
+    if not init_ok or not ready then
+        ngx.log(ngx.WARN, "GeoIP init failed: ", tostring(err or ready or "unknown error"))
         return false
     end
 
@@ -453,7 +455,8 @@ end
 -- database, opened once and reopened when the API reports a newer file (monthly).
 local ASN_DB_PATH = "/data/geoip/dbip-asn-lite.mmdb"
 local ASN_RETRY_INTERVAL = 60  -- seconds between attempts while the file is missing
-local banned_net_ver, banned_net_set, banned_net_db = nil, {}, nil
+local NO_BANS = {}  -- shared, so a missing list costs no table per request
+local banned_net_ver, banned_net_set, banned_net_db = nil, NO_BANS, nil
 local asn_open_ver, asn_ready, asn_last_attempt = nil, false, 0
 local asn_lru = nil
 
@@ -461,8 +464,8 @@ local function banned_networks()
     local ver = config_cache and config_cache:get("banned_asns_ver")
     if ver == nil then
         -- Nothing loaded (or it expired with the API down): nothing to enforce.
-        banned_net_ver, banned_net_set, banned_net_db = nil, {}, nil
-        return banned_net_set, nil
+        banned_net_ver, banned_net_set, banned_net_db = nil, NO_BANS, nil
+        return NO_BANS, nil
     end
     if ver ~= banned_net_ver then
         local set, db_version = {}, nil
@@ -484,7 +487,10 @@ end
 -- Opens the ASN database as the "asn" profile of resty.maxminddb, beside the country
 -- one ("country"; geoip.lua names its profile for that reason).
 local function open_asn_db(version)
-    if asn_ready and version == asn_open_ver then return true end
+    if asn_ready and (version == asn_open_ver or version == nil) then
+        -- Same file, or the API can't see one any more (deleted?): keep the one that's open.
+        return true
+    end
     local now = ngx.now()
     if not asn_ready and now - asn_last_attempt < ASN_RETRY_INTERVAL and version == asn_open_ver then
         return false

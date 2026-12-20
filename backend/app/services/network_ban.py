@@ -38,11 +38,21 @@ BLOCKED_STATUSES = ("temp_blocked", "perm_blocked", "firewall_banned")
 _RESERVED = [(0, 0), (23456, 23456), (64496, 65551), (4200000000, 4294967295)]
 
 
+# Cloudflare caps a rule's expression at 4 KB on most plans; this many AS numbers fit with room
+# to spare beside the list check and whatever an adopted rule already had.
+MAX_BANNED_NETWORKS = 300
+
+
 def parse_asn(value: str | int) -> int | None:
-    """15169, "15169", "AS15169" or "as15169 Google LLC" → 15169; None if it isn't one."""
+    """15169, "15169", "AS15169" or "as15169 Google LLC" → 15169; None if it isn't one.
+
+    The number must be followed by the end or a space, so "203.0.113.0/24", "2001:db8::"
+    or "1.2.3.4:443" aren't read as AS203, AS2001 or AS1."""
+    if isinstance(value, bool):
+        return None
     if isinstance(value, int):
         return value if 0 < value < 2**32 else None
-    match = re.match(r"^\s*(?:AS)?(\d{1,10})\b", str(value), re.IGNORECASE)
+    match = re.match(r"^\s*(?:AS)?(\d{1,10})(?:\s.*)?$", str(value), re.IGNORECASE | re.DOTALL)
     if not match:
         return None
     number = int(match.group(1))
@@ -100,7 +110,7 @@ async def why_not_bannable(db: AsyncSession, asn: int, client_ip: str | None) ->
     ).scalars()
     for ip in {_public(ip) for ip in signed_in} - {None}:
         if (await asn_of_ip(db, ip))[0] == asn:
-            return f"An admin signed in from AS{asn} ({ip}) in the last 30 days; banning it could lock them out."
+            return f"Someone signed in to Ghostwire from AS{asn} in the last 30 days; banning it could lock them out."
 
     trusted = (await db.execute(select(KnownIp).where(KnownIp.trusted == True))).scalars()
     for known in trusted:
@@ -174,42 +184,64 @@ async def suggestions(db: AsyncSession, min_blocked: int = 3, days: int = 30, li
     return rows[:limit]
 
 
-async def sync_cloudflare(db: AsyncSession) -> dict:
-    """Bring every enabled Cloudflare firewall's ASN clause in line with the banned list.
+async def sync_connector(db: AsyncSession, connector_id: str, force: bool = False) -> tuple[bool | None, str, int]:
+    """Send the banned networks to one Cloudflare firewall; returns (ok, detail, how many).
 
-    Run by the firewall-push task each pass; a firewall whose ``asn_synced`` already
-    matches isn't called, so this costs nothing until the list changes. A failure is
-    logged and left for the next pass.
+    ok is None when there was nothing to send: the firewall already has this list, or nothing
+    was ever banned (``asn_synced`` NULL and an empty list: nothing to add or remove). ``force``
+    (the Sync button) sends it anyway, which also repairs a rule edited in Cloudflare.
+
+    The connector's row is locked (FOR UPDATE) from reading the list until ``asn_synced`` is
+    committed, so the push task and the Sync button can't both send and leave the older list
+    at Cloudflare while ``asn_synced`` names the newer one. The commit releases it.
     """
     from app.services.firewall_service import get_connector
 
-    current = ",".join(str(a) for a in await banned_asns(db))
-    connectors = (
-        (
-            await db.execute(
-                select(FirewallConnector).where(
-                    FirewallConnector.enabled == True,
-                    FirewallConnector.connector_type == "cloudflare",
-                )
+    connector = (
+        await db.execute(
+            select(FirewallConnector)
+            .where(FirewallConnector.id == connector_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    asns = await banned_asns(db)
+    current = ",".join(str(a) for a in asns)
+    if connector is None or (not force and (connector.asn_synced or "") == current):
+        await db.commit()
+        return None, "up to date", len(asns)
+    try:
+        ok, message = await get_connector(connector).sync_asns(asns)
+    except Exception as e:
+        ok, message = False, str(e)
+    if ok:
+        connector.asn_synced = current
+        connector.last_sync_at = datetime.now(UTC)
+    await db.commit()
+    return ok, message, len(asns)
+
+
+async def sync_cloudflare(db: AsyncSession) -> dict:
+    """Bring every enabled Cloudflare firewall's ASN clause in line with the banned list.
+
+    Run by the firewall-push task each pass; a firewall already in step isn't called, so
+    this costs nothing until the list changes. A failure is logged and left for the next pass.
+    """
+    ids = (
+        await db.execute(
+            select(FirewallConnector.id, FirewallConnector.name).where(
+                FirewallConnector.enabled == True,
+                FirewallConnector.connector_type == "cloudflare",
             )
         )
-        .scalars()
-        .all()
-    )
+    ).all()
+    await db.commit()
     synced = failed = 0
-    for connector in connectors:
-        if connector.asn_synced == current:
-            continue
-        try:
-            ok, message = await get_connector(connector).sync_asns([int(a) for a in current.split(",") if a])
-        except Exception as e:
-            ok, message = False, str(e)
+    for connector_id, name in ids:
+        ok, message, _ = await sync_connector(db, connector_id)
         if ok:
-            connector.asn_synced = current
-            connector.last_sync_at = datetime.now(UTC)
             synced += 1
-        else:
-            logger.warning(f"Banned networks not sent to {connector.name}: {message}")
+        elif ok is False:
+            logger.warning(f"Banned networks not sent to {name}: {message}")
             failed += 1
-        await db.commit()
     return {"synced": synced, "failed": failed}

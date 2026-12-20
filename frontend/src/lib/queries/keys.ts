@@ -120,7 +120,7 @@ export const knownIpKeys = {
   report: (ip: string, days: number) => [...knownIpKeys.all, 'report', ip, days] as const,
 }
 
-/** The Security page: GET /api/security/overview, /incidents and /incidents/detail. */
+/** Rules → Networks: GET /api/network-bans/, /suggestions and /lookup. */
 export const networkBanKeys = {
   all: ['network-bans'] as const,
   list: () => [...networkBanKeys.all, 'list'] as const,
@@ -128,6 +128,7 @@ export const networkBanKeys = {
   lookup: (q: string) => [...networkBanKeys.all, 'lookup', q] as const,
 }
 
+/** The Security page: GET /api/security/overview, /incidents and /incidents/detail. */
 export const securityKeys = {
   all: ['security'] as const,
   overview: (period: string) => [...securityKeys.all, 'overview', period] as const,

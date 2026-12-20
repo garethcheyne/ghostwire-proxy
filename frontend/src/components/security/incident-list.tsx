@@ -21,6 +21,16 @@ import {
 
 const PAGE = 25
 
+/** Enter or Space on a clickable row opens it, but not keys pressed on a control inside it
+ *  (the IP chip and its menu), which bubble up to the row. */
+function openOnKey(e: React.KeyboardEvent, open: () => void) {
+  if (e.target !== e.currentTarget) return
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    open()
+  }
+}
+
 /** The Security page's attack list: one row per burst from one IP; a row opens its IncidentSheet. */
 export function IncidentList({ period }: { period: SecurityPeriod }) {
   const [significant, setSignificant] = useState(true)
@@ -71,7 +81,7 @@ export function IncidentList({ period }: { period: SecurityPeriod }) {
                 tabIndex={0}
                 className="cursor-pointer space-y-1.5 px-4 py-3 hover:bg-muted/50"
                 onClick={() => setOpen(i)}
-                onKeyDown={(e) => e.key === 'Enter' && setOpen(i)}
+                onKeyDown={(e) => openOnKey(e, () => setOpen(i))}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div onClick={(e) => e.stopPropagation()}>
@@ -103,7 +113,7 @@ export function IncidentList({ period }: { period: SecurityPeriod }) {
                   className="cursor-pointer"
                   onClick={() => setOpen(i)}
                   tabIndex={0}
-                  onKeyDown={(e) => e.key === 'Enter' && setOpen(i)}
+                  onKeyDown={(e) => openOnKey(e, () => setOpen(i))}
                 >
                   <TableCell className="align-top sm:pl-6">
                     <div className="whitespace-nowrap text-sm">{formatDateTime(i.started)}</div>
