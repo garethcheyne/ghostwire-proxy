@@ -71,8 +71,10 @@ h1{font-size:48px;color:#555}p{color:#777}</style></head>
 
 -- Get the fake page content for a trap
 local function get_response(trap)
-    -- Use custom response body if set
-    if trap.response_body and trap.response_body ~= "" then
+    -- Use custom response body if set. Traps arrive as JSON, so an empty column is
+    -- cjson.null, which is truthy: checking only for nil served the word "null" (a giveaway)
+    -- instead of the fake page on every trap without a custom body.
+    if type(trap.response_body) == "string" and trap.response_body ~= "" then
         return trap.response_body
     end
     -- Fall back to template
@@ -220,7 +222,7 @@ function _M.check(client_ip)
                 local body = get_response(trap)
                 local content_type = get_content_type(trap)
 
-                ngx.status = trap.response_code or 200
+                ngx.status = tonumber(trap.response_code) or 200
                 ngx.header["Content-Type"] = content_type
                 ngx.say(body)
                 ngx.exit(ngx.status)
