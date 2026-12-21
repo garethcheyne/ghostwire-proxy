@@ -237,7 +237,7 @@ class TestUploadRulePattern:
 
 
 class TestAdminProbeRulePattern:
-    """/login and /dashboard are real sign-in and landing pages for most self-hosted apps."""
+    """/login, /dashboard and /panel are real sign-in, landing and app pages on self-hosted apps."""
 
     @staticmethod
     def _pattern():
@@ -246,7 +246,7 @@ class TestAdminProbeRulePattern:
         rule = next(r for r in get_preset("waf-scanner-detection")["rules"] if r["name"] == "Admin Panel Enumeration")
         return re.compile(rule["pattern"])
 
-    @pytest.mark.parametrize("path", ["/login", "/login/", "/dashboard", "/dashboard/"])
+    @pytest.mark.parametrize("path", ["/login", "/login/", "/dashboard", "/dashboard/", "/panel", "/panel/"])
     def test_sign_in_and_landing_pages_are_not_probes(self, path):
         assert not self._pattern().search(path)
 
