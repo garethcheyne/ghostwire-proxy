@@ -41,6 +41,31 @@ def test_builtin_list_catches_nested_and_variant_secrets():
     assert paths.matches("/.env?x=1")  # the query string is not part of the path
 
 
+@pytest.mark.parametrize(
+    ("raw", "normal"),
+    [
+        ("//xmlrpc.php", "/xmlrpc.php"),
+        ("/%2eenv", "/.env"),
+        ("/a/../.env", "/.env"),
+        ("/./.env", "/.env"),
+        ("/a\\.git\\config", "/a/.git/config"),
+        ("/A%2Fb", "/a%2fb"),  # an escaped slash stays escaped
+        ("/foo//bar/?x=1", "/foo/bar/"),
+        ("/..", "/"),
+    ],
+)
+def test_paths_are_matched_as_cloudflare_normalises_them(raw, normal):
+    # Cloudflare's rule sees the normalised path, but its events report the raw one: a block of
+    # //xmlrpc.php was skipped as "not a probe" on the live install.
+    assert pp.normalise(raw) == normal
+
+
+def test_blocks_of_disguised_probes_still_count():
+    paths = pp.probe_paths("/xmlrpc.php")
+    assert paths.matches("//xmlrpc.php") and paths.matches("/%2Eenv") and paths.matches("/x/..//.git/HEAD")
+    assert not paths.matches("/index.html")
+
+
 def test_extra_paths_syntax():
     assert pp.validate_extra("/wp-admin/\n*/.bak\n# a comment\n\n/XMLRPC.php") == "*/.bak\n/wp-admin/\n/xmlrpc.php"
     extra = pp.probe_paths("/wp-admin/\n/xmlrpc.php\n*/.bak")

@@ -14,6 +14,7 @@ rule (``cloudflare_clause``) and reads Cloudflare's blocks of these paths back a
 events (``matches``), so scanners stopped at the edge are still banned.
 """
 
+import re
 from dataclasses import dataclass, field
 
 # Anywhere in the path: a scanner tries /.env, /api/.env, /backend/.env.production ...
@@ -51,6 +52,40 @@ _FIELD = "lower(http.request.uri.path)"
 _FORBIDDEN = set('"\\{}()') | {" ", "\t"}
 
 
+_UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def normalise(path: str) -> str:
+    """A request path as Cloudflare matches it (URL normalization, "Cloudflare" type): the
+    query dropped, percent-escapes of plain characters decoded, backslashes made slashes,
+    runs of slashes merged and ``.``/``..`` segments resolved, then lower-cased. Its rule
+    blocks ``//xmlrpc.php`` and ``/%2eenv`` as ``/xmlrpc.php`` and ``/.env``, but the event
+    it reports carries the raw path, so the blocks are matched on this."""
+    p = path.split("?", 1)[0]
+    p = re.sub(
+        r"%([0-9A-Fa-f]{2})",
+        lambda m: chr(int(m.group(1), 16)) if chr(int(m.group(1), 16)) in _UNRESERVED else m.group(0).upper(),
+        p,
+    )
+    p = re.sub(r"/{2,}", "/", p.replace("\\", "/"))
+    out: list[str] = []
+    segments = p.split("/")
+    for n, segment in enumerate(segments):
+        last = n == len(segments) - 1
+        if segment == ".":
+            if last:
+                out.append("")
+        elif segment == "..":
+            if len(out) > 1:
+                out.pop()
+            if last:
+                out.append("")
+        else:
+            out.append(segment)
+    p = "/".join(out)
+    return (p if p.startswith("/") else "/" + p).lower()
+
+
 @dataclass(frozen=True)
 class ProbePaths:
     contains: tuple[str, ...] = field(default_factory=tuple)
@@ -58,10 +93,10 @@ class ProbePaths:
     exact: tuple[str, ...] = field(default_factory=tuple)
 
     def matches(self, path: str | None) -> bool:
-        """Whether a request path (no query string) is one of these probes."""
+        """Whether a request path is one of these probes, as Cloudflare would match it."""
         if not path:
             return False
-        p = path.split("?", 1)[0].lower()
+        p = normalise(path)
         return p in self.exact or any(p.startswith(x) for x in self.prefixes) or any(x in p for x in self.contains)
 
     def cloudflare_clause(self) -> str:
