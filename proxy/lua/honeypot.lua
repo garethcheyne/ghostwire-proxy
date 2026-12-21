@@ -171,6 +171,14 @@ end
 -- Check if the current request matches a honeypot trap
 -- Called from waf.lua or directly in access phase
 function _M.check(client_ip)
+    -- Trusted IPs and the LAN gateway skip the honeypot, as they skip the WAF, agent
+    -- detection and rate limiting. The gateway is every LAN device that reaches a site by
+    -- its public hostname (NAT loopback), so one hit from it scored, and could ban, the
+    -- whole LAN. This runs before waf.lua's own check, so it needs its own.
+    if init.is_trusted_ip(client_ip) or init.is_lan_gateway(client_ip) then
+        return false
+    end
+
     local traps = init.get_honeypot_traps()
     if not traps or #traps == 0 then
         return false

@@ -5,8 +5,9 @@ come back in through the port forward, and the router rewrites their source addr
 its own. Every such request arrives from the gateway (192.168.0.1 here). Those addresses
 are kept in the `lan_gateway_ips` setting (a JSON list of IPs and CIDRs) and:
 
-- the proxy logs their traffic but skips the WAF, rate limiting and agent detection
-  (Lua reads the list from /api/internal/lan-gateways);
+- the proxy logs their traffic but skips the WAF, the honeypot, rate limiting and agent
+  detection (Lua reads the list from /api/internal/lan-gateways), and threat_service never
+  scores or blocks them, as a backstop for any detector that doesn't;
 - dashboards leave their traffic out unless "Show internal traffic" is on: rollup rows
   carry ``internal`` (traffic_rollup_service groups by ``sql_is_internal``), raw queries
   add ``sql_not_internal``;

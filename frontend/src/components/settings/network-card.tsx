@@ -92,9 +92,9 @@ export function NetworkCard({
       <p className="text-sm text-muted-foreground mb-4">
         When your own devices open a site by its public name, the router sends them back in and they
         all show up as its address (NAT loopback). Requests from the LAN gateway addresses below are
-        logged and labelled &ldquo;LAN (via gateway)&rdquo;, skip the WAF, rate limiting and AI-agent
-        detection, and are left out of the dashboards unless you turn on &ldquo;Show internal
-        traffic&rdquo;.
+        logged and labelled &ldquo;LAN (via gateway)&rdquo;, skip the WAF, honeypot traps, rate limiting
+        and AI-agent detection, are never scored or blocked, and are left out of the dashboards unless
+        you turn on &ldquo;Show internal traffic&rdquo;.
       </p>
       <p className="text-sm text-muted-foreground mb-4">
         Until a list is saved here, this server&apos;s own default gateway is used automatically once

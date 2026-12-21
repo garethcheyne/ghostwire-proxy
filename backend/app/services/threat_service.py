@@ -135,7 +135,14 @@ async def record_threat_event(
 
     # Skip score escalation for blocked_ip events to prevent feedback loop:
     # blocked → log event → score up → re-block → more blocked events
-    if category == "blocked_ip":
+    #
+    # And for a LAN gateway address (lan_gateway): it is every LAN device that reaches a
+    # site by its public hostname, so scoring it would block the whole LAN. The proxy
+    # already skips it in the WAF, honeypot and agent detection; this is the backstop for
+    # any detector that doesn't. The event is still kept, for the record.
+    from app.services import lan_gateway
+
+    if category == "blocked_ip" or lan_gateway.is_lan_gateway(client_ip):
         await db.commit()
         return event
 

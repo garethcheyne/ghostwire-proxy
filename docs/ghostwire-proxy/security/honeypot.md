@@ -21,6 +21,8 @@ When a request hits a honeypot path:
 4. If auto-block is enabled, the IP is added to the [threat tracking](./threats.md) system
 5. A configurable response is returned to the attacker
 
+Trusted IPs and your LAN gateway addresses (**Settings → Network**) never trip a trap, as they skip the WAF. LAN devices that open a site by its public hostname reach the proxy through your router's NAT loopback, all as the gateway's address, so one hit from it would score your whole network.
+
 ## Creating a Honeypot Trap
 
 | Field | Description |

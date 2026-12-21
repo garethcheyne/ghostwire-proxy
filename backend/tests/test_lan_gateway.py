@@ -17,7 +17,7 @@ from app.models.traffic_log import TrafficLog
 from app.services import lan_gateway
 from app.services import traffic_query as tq
 from app.services import traffic_rollup_service as rollup
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from tests.conftest import TestSessionLocal
 
@@ -488,3 +488,31 @@ class TestAutoDetect:
     async def test_needs_a_host_gateway(self, db_session, traffic, host_gw):
         host_gw("")
         assert await lan_gateway.auto_detect(db_session) is None
+
+
+class TestThreatScoring:
+    """The gateway is the whole LAN (NAT loopback): its events are kept but never scored."""
+
+    @pytest.fixture
+    def gateway_listed(self):
+        before = lan_gateway.get_list()
+        lan_gateway._set_current([GATEWAY])
+        yield
+        lan_gateway._set_current(before)
+
+    async def test_gateway_events_are_kept_but_never_escalate(self, db_session, gateway_listed):
+        from app.models.waf import ThreatActor, ThreatEvent, ThreatThreshold
+        from app.services.threat_service import record_threat_event
+
+        db_session.add(ThreatThreshold(name="Ban", threat_score=50, response_action="firewall_ban", priority=4))
+        await db_session.commit()
+        for ip in (GATEWAY, "34.65.66.225"):
+            await record_threat_event(
+                db=db_session, client_ip=ip, category="honeypot", severity="critical", action_taken="blocked"
+            )
+
+        events = (await db_session.execute(select(ThreatEvent.client_ip))).scalars().all()
+        assert sorted(events) == sorted([GATEWAY, "34.65.66.225"])
+        actors = {a.ip_address: a for a in (await db_session.execute(select(ThreatActor))).scalars()}
+        assert GATEWAY not in actors  # no score, no status, no ban
+        assert actors["34.65.66.225"].current_status == "firewall_banned"
