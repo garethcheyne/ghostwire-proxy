@@ -24,6 +24,13 @@ class FirewallConnector(Base):
     # The banned networks (ASNs, comma-separated) this firewall last took, so the firewall-push
     # task only calls it when the list has changed. NULL: never sent. Cloudflare only.
     asn_synced = Column(Text, nullable=True)
+    # Cloudflare only. The "Ghostwire Block" rule also blocks scanner probe paths (the built-in
+    # list in app.core.probe_paths plus probe_paths, one per line), and Cloudflare's blocks of
+    # them are read back as threat events (learn_edge_blocks; edge_events_since is how far).
+    probe_block = Column(Boolean, default=True, nullable=False)
+    probe_paths = Column(Text, nullable=True)
+    learn_edge_blocks = Column(Boolean, default=True, nullable=False)
+    edge_events_since = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC))
 

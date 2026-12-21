@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
 from app.core.ghostwire_telemetry import heartbeat, job
+from app.services import edge_blocks
 from app.services.abuseipdb_report_service import submit_bulk_reports
 from app.services.enrichment_service import backfill_enrichment, cleanup_stale_enrichments, sync_abuseipdb_blacklist
 from app.services.firewall_service import sync_blocklist, wait_for_push_request
@@ -49,6 +50,30 @@ async def firewall_push_loop():
             await wait_for_push_request(60)
         except asyncio.CancelledError:
             logger.info("Firewall push task cancelled")
+            break
+
+
+# Ban scanners that Cloudflare blocks at the edge
+async def edge_block_import_loop():
+    """Every 5 minutes, read the probes Cloudflare's "Ghostwire Block" rule blocked and record
+    them as threat events, so those scanners are banned like any other (edge_blocks)."""
+    await asyncio.sleep(90)
+    while True:
+        heartbeat(job="edge-block-import")
+        try:
+            async with job("edge-block-import"), AsyncSessionLocal() as session:
+                result = await edge_blocks.import_all(session)
+            if result["recorded"]:
+                logger.info("Cloudflare blocks: %d probe(s) from %d IP(s) recorded", result["recorded"], result["ips"])
+        except asyncio.CancelledError:
+            logger.info("Cloudflare block import task cancelled")
+            break
+        except Exception as e:
+            logger.error(f"Error reading Cloudflare's blocks: {e}")
+        try:
+            await asyncio.sleep(edge_blocks.POLL_SECONDS)
+        except asyncio.CancelledError:
+            logger.info("Cloudflare block import task cancelled")
             break
 
 

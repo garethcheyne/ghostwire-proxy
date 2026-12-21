@@ -286,6 +286,7 @@ def _category_text(category: str) -> str:
         "rate_limit": "rate limit hits",
         "ai_agent": "AI agent activity",
         "origin_bypass": "requests that went around the CDN",
+        "edge_probe": "probes blocked at Cloudflare",
         "mixed": "mixed attacks",
     }.get(category, category.replace("_", " "))
 

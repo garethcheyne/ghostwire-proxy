@@ -19,6 +19,9 @@ class FakeCloudflare:
         self.rules = rules if rules is not None else []
         self.entrypoint = entrypoint
         self.calls: list[tuple[str, str]] = []
+        self.events: list[dict] = []  # firewall events the GraphQL API returns
+        self.graphql: list[dict] = []  # the variables of each GraphQL query
+        self.analytics_denied = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/client/v4"), request.method
@@ -59,6 +62,16 @@ class FakeCloudflare:
             if not self.entrypoint:
                 return httpx.Response(404, json={"success": False, "errors": [{"code": 10003, "message": "not found"}]})
             return ok({"id": "rs", "rules": self.rules})
+        if path == "/graphql":
+            if self.analytics_denied:
+                return httpx.Response(
+                    200, json={"data": None, "errors": [{"message": "does not have permission 'zone.analytics.read'"}]}
+                )
+            self.graphql.append(body["variables"])
+            limit = body["variables"]["limit"]
+            return httpx.Response(
+                200, json={"data": {"viewer": {"zones": [{"firewallEventsAdaptive": self.events[:limit]}]}}}
+            )
         if path == "/zones/z1/rulesets/rs/rules" and method == "POST":
             self.rules.append(dict(body, id=f"r{len(self.rules)}"))
             return ok({"id": "rs", "rules": self.rules})
@@ -79,6 +92,11 @@ def cloudflare(monkeypatch):
         model.port = model.username = model.api_key = model.site_id = None
         model.address_list_name = "ghostwire_block"
         model.asn_synced = None  # no banned networks sent yet
+        # Probe paths off, so these tests see the list and network clauses alone
+        # (test_edge_probes covers the probe clause).
+        model.probe_block = False
+        model.probe_paths = None
+        model.learn_edge_blocks = False
         connector = get_connector(model)
 
         async def client():

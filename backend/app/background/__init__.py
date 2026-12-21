@@ -27,6 +27,7 @@ LOOPS = (
     (backups.scheduled_backup_loop, "Started scheduled backup task"),
     (system.health_check_loop, "Started upstream health monitoring task"),
     (security.firewall_push_loop, "Started firewall push task"),
+    (security.edge_block_import_loop, "Started Cloudflare block import task"),
     (security.trusted_proxy_refresh_loop, "Started trusted proxy range refresh task"),
     (security.geoip_update_loop, "Started GeoIP auto-update task"),
     (system.update_check_loop, "Started update check task"),

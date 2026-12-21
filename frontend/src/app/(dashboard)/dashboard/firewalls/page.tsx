@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import { ProbeSettings, type ProbeSettingsValue } from '@/components/firewalls/probe-settings'
 
 interface FirewallConnector {
   id: string
@@ -43,9 +44,22 @@ interface FirewallConnector {
   site_id: string | null
   address_list_name: string | null
   enabled: boolean
+  probe_block: boolean
+  probe_paths: string | null
+  learn_edge_blocks: boolean
+  edge_events_since: string | null
   last_sync_at: string | null
   created_at: string
 }
+
+/** What a save that changed a Cloudflare firewall's probe settings did to its rule. */
+interface RuleResult {
+  success: boolean
+  message?: string
+  error?: string
+}
+
+const DEFAULT_PROBES: ProbeSettingsValue = { probe_block: true, probe_paths: '', learn_edge_blocks: true }
 
 interface BlocklistEntry {
   id: string
@@ -120,6 +134,7 @@ export default function FirewallsPage() {
   const [formSiteId, setFormSiteId] = useState('')
   const [formAddressList, setFormAddressList] = useState('Ghostwire Block')
   const [formEnabled, setFormEnabled] = useState(true)
+  const [formProbes, setFormProbes] = useState<ProbeSettingsValue>(DEFAULT_PROBES)
 
   const fetchData = async () => {
     setIsLoading(true)
@@ -153,6 +168,7 @@ export default function FirewallsPage() {
     setFormSiteId('')
     setFormAddressList('Ghostwire Block')
     setFormEnabled(true)
+    setFormProbes(DEFAULT_PROBES)
     setError('')
   }
 
@@ -173,6 +189,11 @@ export default function FirewallsPage() {
     setFormSiteId(connector.site_id || '')
     setFormAddressList(connector.address_list_name || 'Ghostwire Block')
     setFormEnabled(connector.enabled)
+    setFormProbes({
+      probe_block: connector.probe_block,
+      probe_paths: connector.probe_paths ?? '',
+      learn_edge_blocks: connector.learn_edge_blocks,
+    })
     setEditingConnector(connector)
     setShowCreateDialog(true)
   }
@@ -195,18 +216,33 @@ export default function FirewallsPage() {
       }
       if (formPassword) data.password = formPassword
       if (formApiKey) data.api_key = formApiKey
-
-      if (editingConnector) {
-        await api.put(`/api/firewalls/${editingConnector.id}`, data)
-      } else {
-        await api.post('/api/firewalls', data)
+      if (formType === 'cloudflare') {
+        data.probe_block = formProbes.probe_block
+        data.probe_paths = formProbes.probe_paths.trim() || null
+        data.learn_edge_blocks = formProbes.learn_edge_blocks
       }
+
+      const res = editingConnector
+        ? await api.put(`/api/firewalls/${editingConnector.id}`, data)
+        : await api.post('/api/firewalls', data)
 
       setShowCreateDialog(false)
       fetchData()
-      toastSuccess(editingConnector ? 'Connector updated' : 'Connector created')
+      const rule: RuleResult | null = res.data?.rule_result ?? null
+      if (rule && !rule.success) {
+        toastError(`Saved, but the Cloudflare rule wasn't updated: ${rule.error ?? 'unknown error'}`)
+      } else {
+        toastSuccess(
+          (editingConnector ? 'Connector updated' : 'Connector created') + (rule ? '; Cloudflare rule updated' : ''),
+        )
+      }
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to save connector')
+      const detail = err.response?.data?.detail
+      setError(
+        Array.isArray(detail)
+          ? detail.map((d: { msg?: string }) => d.msg?.replace(/^Value error, /, '')).filter(Boolean).join('; ')
+          : detail || 'Failed to save connector',
+      )
       toastError('Failed to save connector')
     } finally {
       setIsSubmitting(false)
@@ -381,6 +417,11 @@ export default function FirewallsPage() {
                       </p>
                       <p className="text-xs text-muted-foreground">
                         Last sync: {formatDate(connector.last_sync_at)}
+                        {connector.connector_type === 'cloudflare' && (
+                          connector.probe_block
+                            ? ` • Scanner probes blocked${connector.learn_edge_blocks ? ' and banned' : ''}`
+                            : ' • Scanner probes not blocked'
+                        )}
                       </p>
                     </div>
                   </div>
@@ -653,7 +694,8 @@ export default function FirewallsPage() {
                     placeholder={editingConnector ? '(unchanged)' : 'Leave empty to use the Cloudflare DNS provider token'}
                   />
                   <p className="text-xs text-muted-foreground mt-1">
-                    Needs Zone → Zone WAF → Edit and Account → Account Filter Lists → Edit, besides Zone Read
+                    Needs Zone → Zone WAF → Edit and Account → Account Filter Lists → Edit, besides Zone Read;
+                    and Zone → Analytics → Read to ban the scanners it blocks
                   </p>
                 </div>
               )}
@@ -787,6 +829,8 @@ export default function FirewallsPage() {
                   </div>
                 )}
               </div>
+
+              {formType === 'cloudflare' && <ProbeSettings value={formProbes} onChange={setFormProbes} />}
 
               <div className="flex items-center gap-2">
                 <input

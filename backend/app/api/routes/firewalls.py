@@ -20,6 +20,7 @@ from app.schemas.firewall import (
     FirewallConnectorCreate,
     FirewallConnectorResponse,
     FirewallConnectorUpdate,
+    ProbePathsInfo,
 )
 from app.services.firewall_service import assign_to_firewalls, is_bannable
 from app.services.firewall_service import get_connector as get_firewall_connector
@@ -57,6 +58,26 @@ async def list_connectors(
     return await cached_json("firewalls:list", ttl=30, producer=_compute)
 
 
+@router.get("/probe-paths", response_model=ProbePathsInfo)
+async def builtin_probe_paths(current_user: User = Depends(get_current_user)):
+    """The scanner probe paths a Cloudflare firewall blocks for every site (app.core.probe_paths)."""
+    return ProbePathsInfo()
+
+
+async def _apply_rule(connector: FirewallConnector) -> dict:
+    """Bring a Cloudflare firewall's rule in line with its probe settings, now rather than at
+    the next ban. A failure is reported, not raised: the settings are saved either way and
+    the next ban push tries again."""
+    instance = get_firewall_connector(connector)
+    try:
+        result = await instance.ensure_firewall_rule()
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+    if result.get("success"):
+        return {"success": True, "message": "; ".join(f"{r['item']}: {r['detail']}" for r in result.get("results", []))}
+    return {"success": False, "error": result.get("error", "Cloudflare refused the rule")}
+
+
 @router.post("", response_model=FirewallConnectorResponse, status_code=status.HTTP_201_CREATED)
 async def create_connector(
     data: FirewallConnectorCreate,
@@ -77,6 +98,9 @@ async def create_connector(
         site_id=data.site_id,
         address_list_name=data.address_list_name,
         enabled=data.enabled,
+        probe_block=data.probe_block,
+        probe_paths=data.probe_paths,
+        learn_edge_blocks=data.learn_edge_blocks,
     )
     db.add(connector)
 
@@ -93,7 +117,11 @@ async def create_connector(
     await db.commit()
     await cache_delete_prefix("firewalls:")
     await db.refresh(connector)
-    return connector
+    response = FirewallConnectorResponse.model_validate(connector)
+    # A new Cloudflare firewall blocks the probe paths from the start, not from its first ban.
+    if connector.connector_type == "cloudflare" and connector.enabled and connector.probe_block:
+        response.rule_result = await _apply_rule(connector)
+    return response
 
 
 @router.get("/{connector_id}", response_model=FirewallConnectorResponse)
@@ -130,6 +158,10 @@ async def update_connector(
     if update_data.get("api_key"):
         update_data["api_key"] = encrypt_data(update_data["api_key"])
 
+    probe_fields = ("probe_block", "probe_paths", "enabled")
+    probes_changed = connector.connector_type == "cloudflare" and any(
+        field in update_data and getattr(connector, field) != update_data[field] for field in probe_fields
+    )
     for field, value in update_data.items():
         setattr(connector, field, value)
 
@@ -146,7 +178,10 @@ async def update_connector(
     await db.commit()
     await cache_delete_prefix("firewalls:")
     await db.refresh(connector)
-    return connector
+    response = FirewallConnectorResponse.model_validate(connector)
+    if probes_changed and connector.enabled:
+        response.rule_result = await _apply_rule(connector)
+    return response
 
 
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)

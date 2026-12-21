@@ -49,10 +49,35 @@ Bans go into an account-level IP list, and a WAF custom rule called **Ghostwire 
 | **Name** | Descriptive connector name |
 | **API token** | Leave empty to use the Cloudflare DNS provider's token |
 | **List name** | The account IP list (default `ghostwire_block`) |
+| **Block scanner probes at Cloudflare** | On by default: the rule also blocks paths no site serves (see below) |
+| **Extra paths** | Your own probe paths, one per line |
+| **Ban the scanners Cloudflare blocks** | On by default: Cloudflare's blocks of those paths are recorded as threats |
 
-The token needs **Zone → Zone → Read**, **Zone → Zone WAF → Edit** and **Account → Account Filter Lists → Edit**.
+The token needs **Zone → Zone → Read**, **Zone → Zone WAF → Edit** and **Account → Account Filter Lists → Edit**. Add **Zone → Analytics → Read** so Ghostwire can ban the scanners the rule blocks; the connector's **Test** tells you when it's missing.
 
 The Free plan allows five custom rules. If one is already described as **Ghostwire Block**, it is adopted: the list check is added to its expression with `or`, and whatever it already blocked stays. IPv6 addresses are banned as their /64.
+
+#### Scanner probes
+
+Scanners send every site they find a list of paths that would leak secrets if a server served them: `/.env`, `/api/.env`, `/backend/.env.production`, `/.git/config` and so on. With **Block scanner probes at Cloudflare** on, the Ghostwire Block rule refuses them at Cloudflare's edge for every site in your zones, so they never reach your server. The built-in list:
+
+| Match | Paths |
+|-------|-------|
+| Anywhere in the path | `/.env` (so `.env.local`, `.env.production` too), `/.git/`, `/.svn/`, `/.hg/`, `/.aws/`, `/.ssh/` |
+| Exactly | `/.ds_store`, `/.htpasswd`, `/.npmrc`, `/.dockercfg`, `/.docker/config.json`, `/id_rsa`, `/id_ed25519`, `/backup.sql`, `/dump.sql`, `/database.sql`, `/db.sql`, `/wp-config.php.bak`, `/wp-config.php~`, `/actuator/env`, `/actuator/heapdump`, `/debug/vars`, `/phpinfo.php` |
+
+Matching ignores case. Add your own under **Extra paths**, one per line:
+
+- `/wp-admin/` (ends in `/`): everything under it
+- `*/.bak` (starts with `*`): anywhere in a path
+- `/xmlrpc.php`: that exact path
+
+> [!WARNING]
+> Extra paths apply to every site in every zone the token can see. Only add WordPress or admin paths if none of your sites use them.
+
+A scanner stopped at Cloudflare never reaches the honeypot, so on its own it would never be banned; it would go on trying paths until one got through. With **Ban the scanners Cloudflare blocks** on, Ghostwire reads the rule's blocks back from Cloudflare every 5 minutes and records each probe as a high-severity **Blocked at Cloudflare** threat event. The usual [thresholds](./threats.md) then block the IP and finally ban it, which puts it on the Cloudflare list as well. At most five events are recorded per IP per read, a request blocked because its IP or network was already banned isn't counted, and trusted and private addresses are skipped.
+
+Ghostwire writes its parts of the rule after the list check, `(ip.src in $ghostwire_block) or (<banned networks>) or (<probe paths>)`, and rewrites them when you change the settings. Conditions an adopted rule had before are kept.
 
 > [!IMPORTANT]
 > Credentials are encrypted at rest using the `ENCRYPTION_KEY` from your environment configuration.
