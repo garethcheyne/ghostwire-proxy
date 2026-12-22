@@ -70,14 +70,20 @@ Click on a threat actor to view detailed intelligence:
 
 Threat score thresholds are configurable in Settings. Each severity level contributes different points:
 
-| Severity | Default Points |
-|----------|---------------|
-| Critical | 25 |
-| High | 15 |
-| Medium | 5 |
-| Low | 1 |
+| Severity | Points |
+|----------|--------|
+| Critical | 100 |
+| High | 50 |
+| Medium | 25 |
+| Low | 10 |
 
-When an IP's cumulative score crosses a threshold, the next escalation level is triggered automatically.
+When an IP's cumulative score crosses a threshold, the next escalation level is triggered automatically. The score halves for every 24 hours without a new event.
+
+### Shared addresses are never blocked automatically
+
+Some addresses carry many unrelated people at once: the exits of **Cloudflare WARP** and **iCloud Private Relay** (`104.28.0.0/16`, `2a09:bac0::/29`). Scanners like them because they get a fresh address every few requests, so blocking the one they just used stops nothing, while real visitors on the same exit, iPhone users with Private Relay among them, would be locked out, and a firewall ban would put the address on your Cloudflare list too.
+
+Events from these ranges are still recorded and scored, and the WAF and Cloudflare still refuse every bad request, but the automatic response stops at **Warned**. You can still block or ban one of these addresses by hand. Your LAN gateway is skipped entirely, see [Honeypot](./honeypot.md).
 
 ## Integration with Firewalls
 

@@ -9,6 +9,7 @@ from sqlalchemy import DateTime, Integer, and_, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.shared_egress import shared_egress
 from app.models.firewall import FirewallBlocklist
 from app.models.waf import ThreatActor, ThreatEvent, ThreatThreshold
 
@@ -288,6 +289,15 @@ async def apply_response(
 ) -> None:
     """Apply a threat response action to an actor."""
     now = datetime.now(UTC)
+
+    # A shared exit (VPN / privacy relay, see shared_egress) carries other people too, and the
+    # scanner on it has already moved on: blocking or banning it would lock them out and stop
+    # nothing. Its score still counts; the response goes no further than a warning.
+    if action in ("temp_block", "perm_block", "firewall_ban"):
+        shared = shared_egress(actor.ip_address)
+        if shared:
+            logger.info(f"Threat response: {action} for {actor.ip_address} held at warn ({shared}, a shared exit)")
+            action = "warn"
 
     # Only escalate, never downgrade
     status_levels = {
