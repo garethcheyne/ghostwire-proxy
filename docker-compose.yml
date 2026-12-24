@@ -110,6 +110,9 @@ services:
       - proxy-cache:/var/cache/nginx
       - certbot-webroot:/var/www/certbot:ro
       - ./data/geoip:/data/geoip:ro
+      # Access/error logs on the host so log-based tools (CrowdSec, fail2ban,
+      # a SIEM) can read them. Still rotated by the container's logrotate.
+      - ./data/logs/nginx:/var/log/nginx
     networks:
       - ghostwire-proxy-network
     deploy:
