@@ -33,6 +33,7 @@ from app.schemas.waf import (
     WafRuleSetResponse,
     WafRuleUpdate,
 )
+from app.services.threat_service import clear_actor
 
 logger = logging.getLogger(__name__)
 
@@ -807,11 +808,7 @@ async def bulk_unblock_actors(
         result = await db.execute(select(ThreatActor).where(ThreatActor.ip_address == ip))
         actor = result.scalar_one_or_none()
         if actor and actor.current_status in ("temp_blocked", "perm_blocked", "firewall_banned"):
-            actor.current_status = "monitored"
-            actor.temp_block_until = None
-            actor.perm_blocked_at = None
-            actor.firewall_banned_at = None
-            actor.updated_at = datetime.now(UTC)
+            clear_actor(actor, datetime.now(UTC))
             await remove_everywhere(db, ip)
             unblocked += 1
 
@@ -1037,11 +1034,7 @@ async def unblock_threat_actor(
     if not actor:
         raise HTTPException(status_code=404, detail="Threat actor not found")
 
-    actor.current_status = "monitored"
-    actor.temp_block_until = None
-    actor.perm_blocked_at = None
-    actor.firewall_banned_at = None
-    actor.updated_at = datetime.now(UTC)
+    clear_actor(actor, datetime.now(UTC))
 
     # Unblocking used to leave the IP on every firewall it had been pushed to.
     from app.services.firewall_service import remove_everywhere

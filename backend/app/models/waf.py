@@ -75,6 +75,8 @@ class ThreatActor(Base):
     temp_block_until = Column(DateTime(timezone=True), nullable=True)
     perm_blocked_at = Column(DateTime(timezone=True), nullable=True)
     firewall_banned_at = Column(DateTime(timezone=True), nullable=True)
+    # When an admin last unblocked this IP. Events up to then no longer count towards a threshold.
+    cleared_at = Column(DateTime(timezone=True), nullable=True)
     country_code = Column(String(5), nullable=True)
     country_name = Column(String(100), nullable=True)
     tags = Column(Text, nullable=True)  # JSON array of tag strings

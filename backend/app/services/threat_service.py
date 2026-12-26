@@ -97,6 +97,21 @@ def decayed_score(score: int, last_seen: datetime | None, now: datetime) -> int:
     return round(score * 0.5 ** (hours / SCORE_HALF_LIFE_HOURS))
 
 
+def clear_actor(actor: ThreatActor, now: datetime) -> None:
+    """An admin unblocked this IP: lift the block and start its scoring afresh.
+
+    Without the reset, the score and the events that earned the block still count, so the
+    visitor's next hit blocks them again. The events themselves are kept.
+    """
+    actor.current_status = "monitored"
+    actor.threat_score = 0
+    actor.temp_block_until = None
+    actor.perm_blocked_at = None
+    actor.firewall_banned_at = None
+    actor.cleared_at = now
+    actor.updated_at = now
+
+
 async def record_threat_event(
     db: AsyncSession,
     client_ip: str,
@@ -264,14 +279,10 @@ async def evaluate_thresholds(db: AsyncSession, actor: ThreatActor) -> None:
         # Check by event count within time window
         if threshold.events_count and threshold.time_window_minutes:
             window_start = now - timedelta(minutes=threshold.time_window_minutes)
-            count_result = await db.execute(
-                select(func.count(ThreatEvent.id)).where(
-                    and_(
-                        ThreatEvent.client_ip == actor.ip_address,
-                        ThreatEvent.timestamp >= window_start,
-                    )
-                )
-            )
+            conditions = [ThreatEvent.client_ip == actor.ip_address, ThreatEvent.timestamp >= window_start]
+            if actor.cleared_at:
+                conditions.append(ThreatEvent.timestamp > actor.cleared_at)
+            count_result = await db.execute(select(func.count(ThreatEvent.id)).where(and_(*conditions)))
             event_count = count_result.scalar() or 0
             if event_count >= threshold.events_count:
                 triggered = True

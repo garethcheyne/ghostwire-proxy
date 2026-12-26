@@ -1,11 +1,12 @@
 """Tests for threat service — recording events, evaluating thresholds, blocking."""
 
 import pytest
-from app.models.waf import ThreatActor
+from app.models.waf import ThreatActor, ThreatThreshold
 from app.services.threat_service import (
     check_ip_blocked,
     record_threat_event,
 )
+from sqlalchemy import select
 
 
 class TestRecordThreatEvent:
@@ -105,3 +106,57 @@ class TestCheckIpBlocked:
 
         blocked, _reason = await check_ip_blocked(db_session, "192.0.2.201")
         assert blocked is False
+
+
+class TestUnblockStartsAfresh:
+    """An unblocked visitor's next hit is their first: neither the old score nor the old events count."""
+
+    IP = "203.0.113.50"
+
+    async def _hit(self, db):
+        await record_threat_event(
+            db=db,
+            client_ip=self.IP,
+            category="probe",
+            severity="low",
+            action_taken="logged",
+            request_uri="/admin",
+            request_method="GET",
+            host="example.com",
+        )
+
+    async def _actor(self, db):
+        db.expire_all()
+        return (await db.execute(select(ThreatActor).where(ThreatActor.ip_address == self.IP))).scalar_one()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("limit", [{"threat_score": 20}, {"events_count": 2, "time_window_minutes": 15}])
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [(f"/api/waf/actors/{IP}/unblock", None), ("/api/waf/actors/bulk-unblock", {"ips": [IP]})],
+    )
+    async def test_next_hit_does_not_block_again(self, client, auth_headers, db_session, limit, path, body):
+        db_session.add(
+            ThreatThreshold(
+                name="t",
+                response_action="temp_block",
+                temp_block_duration_minutes=60,
+                enabled=True,
+                priority=1,
+                **limit,
+            )
+        )
+        await db_session.commit()
+        await self._hit(db_session)
+        await self._hit(db_session)
+        assert (await self._actor(db_session)).current_status == "temp_blocked"
+
+        r = await client.post(path, headers=auth_headers, json=body)
+        assert r.status_code == 200, r.text
+        actor = await self._actor(db_session)
+        assert (actor.current_status, actor.threat_score, actor.total_events) == ("monitored", 0, 2)
+
+        await self._hit(db_session)
+        assert (await self._actor(db_session)).current_status == "monitored"
+        await self._hit(db_session)
+        assert (await self._actor(db_session)).current_status == "temp_blocked"

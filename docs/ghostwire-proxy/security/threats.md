@@ -57,6 +57,8 @@ The threat actors tab shows unique IP addresses that have triggered security eve
 
 Administrators can manually promote an IP's status (e.g., from monitored to permanently blocked) or remove an IP from tracking entirely.
 
+Unblocking an IP also sets its score back to 0, and its earlier events stop counting towards the thresholds, so the visitor's next hit does not block them again. The events stay in the history.
+
 ### IP Intelligence
 
 Click on a threat actor to view detailed intelligence:
